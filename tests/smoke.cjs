@@ -119,6 +119,33 @@ module.exports = async (win, fixture) => {
   await waitFor('live && live.status && !document.querySelector(".head select").disabled')
   await js("desktopSubmit('/click 42 54')")
   assert.equal(fixture.events.length, 0)
+  const enable = '.head button:not(.soft)'
+  await click(enable)
+  await waitFor('live.enabled')
+  await js('submit()')
+  assert.ok(
+    await js(
+      "!live.streaming && !$('.control-map').hidden && $('.decision .soft').textContent==='确认单击'",
+    ),
+  )
+  await capture('controls')
+  assert.equal(fixture.events.length, 0)
+  await click('.decision .soft')
+  await waitFor('!live.sending')
+  assert.ok(await js("lastTiming.includes('复核')&&!lastTiming.includes('模型')"))
+  assert.equal(fixture.controls.calls, 2)
+  assert.deepEqual(fixture.events.splice(0), [
+    ['move', 216, 112],
+    ['mouseClick', 'left'],
+  ])
+  await js("input.value='点击搜索框'; submit()")
+  fixture.controls.answer = 'OK 9000001 7 56 90 336 44 2 0'
+  await click('.decision .soft')
+  await waitFor("!live.sending&&live.status.textContent.includes('变化')")
+  assert.equal(fixture.events.length, 0)
+  assert.equal(fixture.frames.length, 0)
+  await click(enable)
+  await waitFor('!live.enabled')
   await js("document.querySelector('.head .soft').click()", true)
   await waitFor("live && document.querySelector('video').videoWidth > 0")
   await waitFor("document.querySelector('.desktop-metrics').textContent.includes('FPS')")
@@ -162,6 +189,11 @@ module.exports = async (win, fixture) => {
   await js("desktopSubmit('/scroll -3 123 134')")
   assert.deepEqual(fixture.events.at(-1), ['scrollVertical', -3])
   assert.equal(fixture.frames.length, 0)
+  await js('submit()')
+  assert.ok(await js("$('.source-tag').textContent==='系统控件' && !$('.aim').hidden"))
+  await capture('controls-live')
+  await click('.decision button:not(.soft)')
+  fixture.controls.answer = 'MANY'
   const count = fixture.events.length
   await js('submit()')
   await waitFor("!$('.decision').hidden")
@@ -209,6 +241,17 @@ module.exports = async (win, fixture) => {
   await click('.provider-options .danger')
   await click('.footer .danger')
   await waitFor("page==='provider'&&!data.provider.url")
+  fixture.controls.answer = 'OK 9000001 7 48 90 336 44 2 0'
+  const before = fixture.frames.length
+  await js("desktopView('点击搜索框')")
+  await click(enable)
+  await waitFor('live.enabled')
+  await js('submit()')
+  await waitFor("!live.streaming && !$('.control-map').hidden")
+  await click('.decision .soft')
+  await waitFor('!live.sending')
+  assert.deepEqual(fixture.events.at(-1), ['mouseClick', 'left'])
+  assert.equal(fixture.frames.length, before)
   await js('display()')
   fixture.source.destroy()
   const latency = await js(`(async () => {

@@ -37,11 +37,20 @@ async function desktopSubmit(command) {
     if (result.error.includes('控制已停用')) d.setEnabled(false)
     return d.warn(result.error)
   }
+  if (result.data.state === 'native') {
+    if (!d.enabled || initial !== input.value) return wing.call('desktop:cancel')
+    timing.lookup = result.data.ms
+    return d.decision.begin({ ...result.data, goal: initial, timing })
+  }
   if (result.data.state === 'ready') {
+    timing.lookup = result.data.lookup
     if (!d.enabled || initial !== input.value) return wing.call('desktop:cancel')
     if (!d.streaming) {
       wing.call('desktop:cancel')
-      return d.warn('请先点「开始感知」，核对屏幕后再提交视觉指令')
+      return d.warn(
+        (result.data.reason ? result.data.reason + ' · ' : '') +
+          '请点「开始感知」，核对屏幕后再提交视觉指令',
+      )
     }
     return d.decision.begin({ ...result.data, goal: initial, timing })
   }
@@ -86,7 +95,7 @@ async function desktopView(prefill = '') {
     if (response.error) return d.warn(response.error)
     d.setEnabled(on)
     d.announce(
-      on ? '控制已启用 · 点击画面选点，键盘指令会隐藏面板并发送到前台应用' : '仅预览 · 未启用控制',
+      on ? '控制已启用 · 试试「点击搜索框」，先在本机查找控件，确认后执行' : '仅预览 · 未启用控制',
     )
     input.focus()
   })
@@ -109,7 +118,7 @@ async function desktopView(prefill = '') {
   icon(intro, 'desktop', '本地预览')
   intro.append(
     el('strong', '', '实时感知'),
-    el('span', '', '默认本地预览 · 仅在确认发送时向视觉模型提供画面'),
+    el('span', '', '按名称查找控件无需截图 · 视觉分析需确认发送'),
   )
   stage.append(intro, viewport)
   const tools = el('div', 'desktop-tools')
@@ -162,10 +171,30 @@ async function desktopView(prefill = '') {
   const zoom = el('div', 'zoom-box')
   zoom.hidden = true
   layout.append(zoom)
-  d.decision = decisionPanel(d, video, selected, (point, crop) => {
+  const map = el('div', 'control-map')
+  map.hidden = true
+  stage.append(map)
+  d.decision = decisionPanel(d, video, selected, (point, crop, local) => {
+    map.hidden = !local || d.streaming
+    intro.hidden = !!local || !!d.streaming
+    if (local) {
+      const screen = selected()
+      const dot = el('div', 'aim')
+      dot.style.left = ((point.x + 0.5) / screen.width) * 100 + '%'
+      dot.style.top = ((point.y + 0.5) / screen.height) * 100 + '%'
+      map.style.aspectRatio = screen.width + '/' + screen.height
+      map.style.width = Math.min(360, (182 * screen.width) / screen.height) + 'px'
+      map.replaceChildren(dot)
+    }
     zoom.hidden = !point
     tools.hidden = !!point
     zoom.replaceChildren()
+    if (local)
+      zoom.append(
+        el('span', 'source-tag', '系统控件'),
+        el('strong', 'control-label', local.label),
+        el('span', 'muted', local.role + ' · ' + (d.streaming ? '实时位置' : '位置示意')),
+      )
     if (crop) zoom.append(el('strong', '', '核对落点'), crop, el('span', 'muted', '发送时的画面'))
     if (point) {
       marker.hidden = false
@@ -217,6 +246,7 @@ async function desktopView(prefill = '') {
   }
   picker.onchange = select
   async function start() {
+    d.decision.cancel()
     if (stream) {
       stop()
       return

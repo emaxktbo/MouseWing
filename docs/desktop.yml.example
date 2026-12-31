@@ -24,6 +24,12 @@ jobs:
       - run: npm run check:secrets
       - run: npm ci
       - run: npm test
+      - name: Install Zig for Windows UI Automation
+        if: runner.os == 'Windows'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - run: npm run test:lookup
       - name: Desktop smoke test
         if: runner.os != 'Linux'
         run: npm run smoke

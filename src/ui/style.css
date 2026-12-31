@@ -517,3 +517,24 @@ input[type='checkbox'] {
     gap: 5px;
   }
 }
+.control-map {
+  position: relative;
+  max-width: 92%;
+  background: #192f39;
+  border: 1px solid #597482;
+  border-radius: 8px;
+}
+.control-map .aim {
+  background: #16ba98;
+}
+.source-tag {
+  color: var(--accent);
+  font-weight: 600;
+}
+.control-label {
+  max-width: 130px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  max-height: 104px;
+  overflow: auto;
+}

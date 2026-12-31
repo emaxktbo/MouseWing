@@ -107,6 +107,20 @@ function decisionPanel(d, video, selected, showPoint) {
     state.ready = performance.now()
     task = state
     row.hidden = false
+    if (state.state === 'native') {
+      const c = state.command
+      label.textContent = '本机定位 · X ' + c.x + '   Y ' + c.y
+      label.title = state.label
+      accept.hidden = false
+      accept.textContent = '确认' + { click: '单击', move: '移动', right: '右击' }[c.kind]
+      accept.onclick = (event) => {
+        if (event.detail < 2) approve(state, null, c)
+      }
+      showPoint(c, null, state)
+      d.announce('查找 ' + elapsed(state.ms) + ' ms · 未发送画面 · 12 秒内确认，执行前将再次核对')
+      expiry = setTimeout(() => cancel('建议已过期，请重新提交'), 12000)
+      return
+    }
     label.textContent = '第 ' + state.step + ' 步 · ' + state.host
     label.title = state.host
     accept.hidden = false
@@ -114,7 +128,9 @@ function decisionPanel(d, video, selected, showPoint) {
     accept.onclick = (event) => {
       if (event.detail < 2) decide(state)
     }
-    d.announce('请先检查屏幕中的敏感信息 · 每次只发送一帧，动作需确认')
+    d.announce(
+      (state.reason ? state.reason + ' · ' : '') + '请先检查敏感信息 · 仅发送一帧，动作需确认',
+    )
     expiry = setTimeout(() => cancel('任务已过期，请重新提交'), 60000)
   }
   async function decide(state) {
@@ -185,14 +201,25 @@ function decisionPanel(d, video, selected, showPoint) {
   async function approve(state, frame, command) {
     if (task !== state || d.sending) return
     try {
-      if (!frame.check(command)) return fail('目标附近画面已变化，已取消执行')
+      if (frame && !frame.check(command)) return fail('目标附近画面已变化，已取消执行')
     } catch {
       return fail('实时画面不可用，已取消执行')
     }
-    state.timing.wait += performance.now() - state.ready
-    reset()
+    state.timing.wait = (state.timing.wait || 0) + performance.now() - state.ready
+    const local = state.state === 'native'
+    if (local) {
+      accept.hidden = true
+      d.announce('正在核对控件位置…')
+    } else reset()
     d.sending = true
-    const result = await wing.call('desktop:approve', state.id)
+    const result = await wing.call(local ? 'desktop:confirm-control' : 'desktop:approve', state.id)
+    if (local) {
+      if (task !== state) {
+        d.sending = false
+        return
+      }
+      reset()
+    }
     const duration = result.data ? recordTiming(state.timing, result.data) : ''
     d.sending = false
     if (live !== d) return

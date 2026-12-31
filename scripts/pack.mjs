@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { nativeTarget } from '../src/control.cjs'
 import checks from './check-secrets.cjs'
+import { buildLookup } from './lookup.mjs'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -27,6 +28,7 @@ const files = new Set([
   'src/control.cjs',
   'src/desktop.cjs',
   'src/intent.cjs',
+  'src/access.cjs',
   'src/vision.cjs',
   'src/ui/decision.js',
   'src/ui/desktop.js',
@@ -79,7 +81,7 @@ try {
       throw Error('原生输入组件未通过检查')
   }
   const [folder] = await packager({
-    extraResource: [native, license],
+    extraResource: [native, license, buildLookup(platform, arch, stage)],
     dir: root,
     name: 'MouseWing',
     platform,

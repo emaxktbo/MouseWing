@@ -6,10 +6,12 @@ function elapsed(ms) {
 function recordTiming(timing, result) {
   const total = performance.now() - timing.start
   const parts = ['总计 ' + elapsed(total)]
-  if (timing.model != null) {
+  if (timing.lookup != null) parts.push('查找 ' + elapsed(timing.lookup))
+  if (result.verifyMs != null) parts.push('复核 ' + elapsed(result.verifyMs))
+  if (timing.model != null || timing.lookup != null) {
     parts.push(
       '扣除等待 ' + elapsed(total - timing.wait),
-      '模型 ' + elapsed(timing.model),
+      ...(timing.model != null ? ['模型 ' + elapsed(timing.model)] : []),
       '等待确认 ' + elapsed(timing.wait),
     )
   }

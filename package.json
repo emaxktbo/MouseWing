@@ -1,13 +1,15 @@
 {
   "name": "mousewing",
   "productName": "MouseWing",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A keyboard-first desktop command bar for macOS, Windows and Linux",
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
+    "prestart": "npm run check:secrets && node scripts/lookup.mjs",
     "start": "electron .",
     "test": "node --test",
+    "test:lookup": "npm run check:secrets && node scripts/check-lookup.mjs",
     "smoke": "electron . --smoke",
     "pack": "node scripts/pack.mjs",
     "check:secrets": "node scripts/check-secrets.cjs",

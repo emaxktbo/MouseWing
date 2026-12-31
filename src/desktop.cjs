@@ -2,6 +2,7 @@ const path = require('node:path')
 const { app, desktopCapturer, globalShortcut, screen, systemPreferences } = require('electron')
 const { parseAction, targetPoint, perform, nativeTarget, moveVerified } = require('./control.cjs')
 
+const { namedAction, lookupPath, scan, controlFinder } = require('./access.cjs')
 const { intent } = require('./intent.cjs')
 const { planner } = require('./vision.cjs')
 
@@ -33,6 +34,15 @@ function nativeInput() {
 // This object is bound to one trusted window. No driver is created at app startup.
 function desktop(win, { fixture = null, vision = null } = {}) {
   let plan = planner(vision)
+  let warmed = false
+  const finder = controlFinder(
+    fixture ? fixture.lookup : (query, signal) => scan(lookupPath(app.isPackaged), query, signal),
+    (point) => (fixture || process.platform === 'darwin' ? point : screen.screenToDipPoint(point)),
+  )
+  function cancel() {
+    finder.cancel()
+    plan.cancel()
+  }
   let selected,
     driver,
     timer,
@@ -46,7 +56,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
   const active = () => !win.isDestroyed() && (!!fixture || (win.isVisible() && !win.isMinimized()))
   const focused = () => !!fixture || win.isFocused()
   function end(notify = true) {
-    plan.cancel()
+    cancel()
     generation++
     selected = driver = undefined
     clearTimeout(timer)
@@ -137,17 +147,28 @@ function desktop(win, { fixture = null, vision = null } = {}) {
         })),
       }
     }
-    if (action === 'desktop:cancel') return plan.cancel()
+    if (action === 'desktop:cancel') return cancel()
     if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
     if (action === 'desktop:select') {
       if (!resolve(value)) throw Error('屏幕已断开')
       end(false)
       selected = value
+      if (!warmed && !fixture && !wayland) {
+        warmed = true
+        void scan(lookupPath(app.isPackaged), null, new AbortController().signal).then(
+          (reply) => {
+            warmed = reply === 'READY'
+          },
+          () => {
+            warmed = false
+          },
+        )
+      }
       watch()
       return { emergency }
     }
     if (action === 'desktop:disable') {
-      plan.cancel()
+      cancel()
       driver = undefined
       clearTimeout(timer)
       return
@@ -167,13 +188,31 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     }
     if (action === 'desktop:mask') return panelRect()
     if (action === 'desktop:decide') return plan.decide(value, display.bounds)
-    let command, next
-    if (action === 'desktop:approve') {
+    let command, next, verifyMs
+    if (action === 'desktop:confirm-control') {
+      const epoch = generation
+      ;({ command, verifyMs } = await finder.take(value))
+      if (!active() || !focused() || !driver || epoch !== generation || executing || transferring)
+        throw Error('窗口状态已改变，请重新提交')
+    } else if (action === 'desktop:approve') {
       ;({ command, next } = plan.take(value))
     } else if (action === 'desktop:input') {
-      plan.cancel()
+      cancel()
       const raw = intent(value, display.bounds, process.platform, panelRect())
-      if (!raw) return plan.prepare(value)
+      if (!raw) {
+        const query = namedAction(value)
+        if (query && (!wayland || fixture)) {
+          const result = await finder.find(query, display.bounds)
+          if (!active() || !focused() || !driver) {
+            cancel()
+            throw Error('窗口状态已改变，请重新提交')
+          }
+          if (result.state === 'native') return result
+          if (!vision) throw Error(result.reason + ' · 可在预览中手动选点或配置视觉模型')
+          return { ...plan.prepare(value), reason: result.reason, lookup: result.ms }
+        }
+        return plan.prepare(value)
+      }
       command = parseAction(raw)
     } else throw Error('未知操作')
     let point
@@ -245,6 +284,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       if (handoff) end()
       return {
         ms: performance.now() - started,
+        verifyMs,
         handoff,
         next: !handoff && driver === input ? next?.() : undefined,
       }
@@ -302,6 +342,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     prepareMove,
     setVision(options) {
       end(false)
+      vision = options
       plan = planner(options)
     },
   }

@@ -247,7 +247,7 @@ small,
 .choice {
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 7px;
+  padding: 7px 7px;
   border-bottom: 1px solid var(--line);
 }
 .choice span {
@@ -412,4 +412,40 @@ input[type='checkbox'] {
 .armed {
   color: var(--red);
   background: var(--hover);
+}
+.decision:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0;
+  font-size: 13px;
+}
+.decision span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.decision button {
+  padding: 5px 10px;
+  font-size: 13px;
+}
+.decision button[hidden] {
+  display: none;
+}
+.desktop-tools[hidden] {
+  display: none;
+}
+.zoom-box:not([hidden]) {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  font-size: 13px;
+  gap: 10px;
+}
+.target-zoom {
+  width: 132px;
+  height: 84px;
+  background: #10191e;
+  border-radius: 10px;
+  border: 1px solid var(--line);
 }

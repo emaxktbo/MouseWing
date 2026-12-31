@@ -22,9 +22,11 @@ async function desktopSubmit(command) {
     return
   }
   if (!text) {
-    d.warn('例如 /move 320 180、/key ctrl+c 或 /type 你好')
+    d.warn('试试「鼠标移到屏幕中央」「全选」或「输入 你好」')
     return
   }
+  d.decision.cancel()
+  const initial = input.value
   d.sending = true
   const result = await wing.call('desktop:input', text)
   d.sending = false
@@ -32,6 +34,14 @@ async function desktopSubmit(command) {
   if (result.error) {
     if (result.error.includes('控制已停用')) d.setEnabled(false)
     return d.warn(result.error)
+  }
+  if (result.data.state === 'ready') {
+    if (!d.enabled || initial !== input.value) return wing.call('desktop:cancel')
+    if (!d.streaming) {
+      wing.call('desktop:cancel')
+      return d.warn('请先点「开始感知」，核对屏幕后再提交视觉指令')
+    }
+    return d.decision.begin({ ...result.data, goal: initial })
   }
   if (!command && text === input.value.trimStart()) input.value = ''
   if (result.data.handoff) {
@@ -44,7 +54,7 @@ async function desktopSubmit(command) {
 async function desktopView(prefill = '') {
   display('desktop')
   const d = (live = { placeholder: input.placeholder, draft: input.value, enabled: false })
-  input.placeholder = '控制指令  /move 320 180  ·  /key tab  ·  /type 你好'
+  input.placeholder = '试试「全选」「点击 320 180」或「点击搜索框」'
   input.value = prefill
   input.focus()
   const reply = await wing.call('desktop:list')
@@ -97,7 +107,7 @@ async function desktopView(prefill = '') {
   icon(intro, 'desktop', '本地预览')
   intro.append(
     el('strong', '', '实时感知'),
-    el('span', '', '画面仅在本机分析，不录音、不存盘、不发送给模型'),
+    el('span', '', '默认本地预览 · 仅在确认发送时向视觉模型提供画面'),
   )
   stage.append(intro, viewport)
   const tools = el('div', 'desktop-tools')
@@ -127,6 +137,7 @@ async function desktopView(prefill = '') {
     mode.textContent = target ? '屏幕逻辑坐标' : '点击预览选点'
   }
   d.setEnabled = (on) => {
+    if (!on) d.decision?.cancel()
     d.enabled = on
     refresh()
   }
@@ -146,7 +157,23 @@ async function desktopView(prefill = '') {
     d.status.classList.remove('danger')
     d.status.textContent = msg
   }
-  panel.append(layout, metrics, d.status)
+  const zoom = el('div', 'zoom-box')
+  zoom.hidden = true
+  layout.append(zoom)
+  d.decision = decisionPanel(d, video, selected, (point, crop) => {
+    zoom.hidden = !point
+    tools.hidden = !!point
+    zoom.replaceChildren()
+    if (crop) zoom.append(el('strong', '', '核对落点'), crop, el('span', 'muted', '发送时的画面'))
+    if (point) {
+      marker.hidden = false
+      marker.style.left = ((point.x + 0.5) / selected().width) * 100 + '%'
+      marker.style.top = ((point.y + 0.5) / selected().height) * 100 + '%'
+    } else marker.hidden = true
+    target = null
+    refresh()
+  })
+  panel.append(layout, metrics, d.decision.row, d.status)
   d.announce(
     wayland
       ? 'Wayland · 在系统选择器中选择同一块完整屏幕'
@@ -156,6 +183,8 @@ async function desktopView(prefill = '') {
     unwatch,
     revision = 0
   function stop() {
+    d.decision.cancel()
+    d.streaming = false
     revision++
     unwatch?.()
     unwatch = null
@@ -213,6 +242,7 @@ async function desktopView(prefill = '') {
       }
       await video.play()
       if (live !== d || revision !== epoch) return
+      d.streaming = true
       viewport.hidden = false
       intro.hidden = true
       share.textContent = '停止感知'
@@ -246,6 +276,7 @@ async function desktopView(prefill = '') {
     }
   }
   function pick(p) {
+    d.decision.cancel()
     const bounds = selected()
     target = p
     marker.hidden = false

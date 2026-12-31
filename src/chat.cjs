@@ -23,17 +23,34 @@ async function chat(options, prompt, entries, cancel, onText) {
       { role: 'assistant', content: e.output },
     ])
   messages.push({ role: 'user', content: prompt })
+  return complete(options, messages, cancel, onText)
+}
+
+async function complete(options, messages, cancel, onText, vision = false) {
   const headers = { 'Content-Type': 'application/json' }
   if (options.key) headers.Authorization = 'Bearer ' + options.key
   const response = await fetch(options.url, {
     method: 'POST',
     headers,
     redirect: 'error',
-    signal: AbortSignal.any([cancel, AbortSignal.timeout(90000)]),
-    body: JSON.stringify({ model: options.model, messages, stream: true }),
+    signal: AbortSignal.any([cancel, AbortSignal.timeout(vision ? 15000 : 90000)]),
+    body: JSON.stringify({
+      model: options.model,
+      messages,
+      stream: true,
+      ...(vision ? { max_tokens: 96, temperature: 0 } : {}),
+    }),
   })
   if (!response.ok) throw Error('模型请求失败 · HTTP ' + response.status)
   let output = ''
+  let bytes = 0
+  async function* chunks() {
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      bytes += chunk.length
+      if (bytes > (vision ? 65536 : 4000000)) throw Error('模型响应过大')
+      yield chunk
+    }
+  }
   function add(text) {
     if (typeof text !== 'string' || !text) return
     if (output.length + text.length > 32000) throw Error('回复超过 32000 字符')
@@ -41,7 +58,9 @@ async function chat(options, prompt, entries, cancel, onText) {
     onText(text)
   }
   if ((response.headers.get('content-type') || '').includes('application/json')) {
-    add((await response.json()).choices?.[0]?.message?.content)
+    let body = ''
+    for await (const chunk of chunks()) body += chunk
+    add(JSON.parse(body).choices?.[0]?.message?.content)
   } else {
     let buffer = ''
     function consume(line) {
@@ -50,7 +69,7 @@ async function chat(options, prompt, entries, cancel, onText) {
       if (payload === '[DONE]') return true
       if (payload) add(JSON.parse(payload).choices?.[0]?.delta?.content)
     }
-    stream: for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    stream: for await (const chunk of chunks()) {
       buffer += chunk
       const lines = buffer.split('\n')
       buffer = lines.pop()
@@ -62,4 +81,4 @@ async function chat(options, prompt, entries, cancel, onText) {
   if (!output.trim()) throw Error('模型没有返回文本')
   return output
 }
-module.exports = { config, chat }
+module.exports = { config, chat, complete }

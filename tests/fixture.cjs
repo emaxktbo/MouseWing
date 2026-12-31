@@ -15,7 +15,7 @@ module.exports = (BrowserWindow) => {
   })
   source.webContents.setFrameRate(60)
   const html =
-    '<body style="background:#11253c;color:#93efe4;font:26px system-ui;padding:32px">MouseWing · 本地测试画面<div style="width:100px;height:70px;border-radius:18px;background:#46d6b9;position:absolute;top:42%;animation:slide 2s infinite alternate linear"></div><style>@keyframes slide{from{left:10%}to{left:70%}}</style>'
+    '<body style="background:#11253c;color:#93efe4;font:26px system-ui;padding:32px">MouseWing · 本地测试画面<div style="position:absolute;left:48px;top:90px;padding:8px 20px;background:white;color:#32516a;border-radius:12px;font:20px system-ui;width:295px">搜索</div><div style="width:100px;height:70px;border-radius:18px;background:#46d6b9;position:absolute;top:42%;animation:slide 2s infinite alternate linear"></div><style>@keyframes slide{from{left:10%}to{left:70%}}</style>'
   const ready = source.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
   const events = []
   let pos = [0, 0]
@@ -29,7 +29,27 @@ module.exports = (BrowserWindow) => {
   for (const name of ['mouseClick', 'keyDown', 'keyUp', 'keyPress', 'typeText', 'scrollVertical']) {
     driver[name] = (value) => events.push([name, value])
   }
+  const frames = []
+  const server = require('node:http').createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const { messages } = JSON.parse(raw)
+    const [text, image] = messages[1].content
+    const { goal, executed } = JSON.parse(text.text)
+    const bytes = Buffer.from(image.image_url.url.split(',')[1], 'base64')
+    const { width, height } = require('electron').nativeImage.createFromBuffer(bytes).getSize()
+    frames.push({ width, height, goal, executed })
+    const decision = executed.length ? { action: 'done' } : { action: 'click', x: 155, y: 250 }
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(decision) } }] }))
+  })
   return {
+    frames,
+    async vision() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      source.once('closed', () => server.close())
+      return { url: new URL('http://127.0.0.1:' + server.address().port), model: 'Mock' }
+    },
     ready,
     source,
     driver,

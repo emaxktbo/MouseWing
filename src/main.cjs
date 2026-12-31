@@ -28,6 +28,7 @@ let win,
   registered = false,
   quitting = false
 let model = null,
+  vision = null,
   desktopControl
 app.setName('MouseWing')
 if (smoke) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'mousewing-test-')))
@@ -71,6 +72,7 @@ function snapshot() {
     registered,
     model: model?.model,
     host: model?.url.host,
+    vision: vision && { host: vision.url.host, model: vision.model },
     mac: process.platform === 'darwin',
   }
 }
@@ -78,7 +80,7 @@ async function run(input) {
   if (typeof input !== 'string' || !input.trim() || input.length > 4000)
     throw Error('请输入 1 到 4000 个字符')
   input = input.trim()
-  if (/^\/(?:type|move|click|right|key|scroll|screen)(?:\s|$)/i.test(input))
+  if (/^\/(?:type|move|click|right|key|scroll|screen|do)(?:\s|$)/i.test(input))
     throw Error('请在屏幕面板内执行控制指令')
   const controller = new AbortController()
   pending = controller
@@ -137,6 +139,14 @@ function handle(event, action, value) {
     return
   }
   if (pending) throw Error('请先停止当前任务')
+  if (action === 'probe') {
+    pending = new AbortController()
+    return require('./vision.cjs')
+      .probe(vision, nativeImage, pending.signal)
+      .finally(() => {
+        pending = null
+      })
+  }
   if (action === 'run') return run(value)
   store.change(action, value)
   if (action === 'setting' && value.key === 'top') win.setAlwaysOnTop(value.value)
@@ -149,6 +159,7 @@ async function start() {
   if (!smoke) {
     try {
       model = config(process.env)
+      vision = config({ ...process.env, MOUSEWING_MODEL: process.env.MOUSEWING_VISION_MODEL })
     } catch {
       console.warn('Invalid MouseWing model configuration')
     }
@@ -175,7 +186,8 @@ async function start() {
     },
   })
   const fixture = smoke ? require('../tests/fixture.cjs')(BrowserWindow) : null
-  desktopControl = require('./desktop.cjs').desktop(win, { fixture })
+  if (fixture) vision = await fixture.vision()
+  desktopControl = require('./desktop.cjs').desktop(win, { fixture, vision })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.on('close', (event) => {

@@ -2,6 +2,9 @@ const path = require('node:path')
 const { app, desktopCapturer, globalShortcut, screen, systemPreferences } = require('electron')
 const { parseAction, targetPoint, perform, nativeTarget } = require('./control.cjs')
 
+const { intent } = require('./intent.cjs')
+const { planner } = require('./vision.cjs')
+
 const panicKey = 'CommandOrControl+Shift+F12'
 const wayland =
   process.platform === 'linux' &&
@@ -28,7 +31,8 @@ function nativeInput() {
 }
 
 // This object is bound to one trusted window. No driver is created at app startup.
-function desktop(win, { fixture = null } = {}) {
+function desktop(win, { fixture = null, vision = null } = {}) {
+  const plan = planner(vision)
   let selected,
     driver,
     timer,
@@ -42,6 +46,7 @@ function desktop(win, { fixture = null } = {}) {
   const active = () => !win.isDestroyed() && (!!fixture || (win.isVisible() && !win.isMinimized()))
   const focused = () => !!fixture || win.isFocused()
   function end(notify = true) {
+    plan.cancel()
     generation++
     selected = driver = undefined
     clearTimeout(timer)
@@ -132,6 +137,7 @@ function desktop(win, { fixture = null } = {}) {
         })),
       }
     }
+    if (action === 'desktop:cancel') return plan.cancel()
     if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
     if (action === 'desktop:select') {
       if (!resolve(value)) throw Error('屏幕已断开')
@@ -141,6 +147,7 @@ function desktop(win, { fixture = null } = {}) {
       return { emergency }
     }
     if (action === 'desktop:disable') {
+      plan.cancel()
       driver = undefined
       clearTimeout(timer)
       return
@@ -151,9 +158,24 @@ function desktop(win, { fixture = null } = {}) {
       timeout()
       return true
     }
-    if (action !== 'desktop:input' || !driver) throw Error('请先启用控制')
-    const command = parseAction(value)
+    if (!driver) throw Error('请先启用控制')
     const display = resolve(selected)
+    function panelRect() {
+      if (fixture || wayland) return null
+      const rect = win.getBounds()
+      return { ...rect, x: rect.x - display.bounds.x, y: rect.y - display.bounds.y }
+    }
+    if (action === 'desktop:mask') return panelRect()
+    if (action === 'desktop:decide') return plan.decide(value, display.bounds)
+    let command, next
+    if (action === 'desktop:approve') {
+      ;({ command, next } = plan.take(value))
+    } else if (action === 'desktop:input') {
+      plan.cancel()
+      const raw = intent(value, display.bounds, process.platform, panelRect())
+      if (!raw) return plan.prepare(value)
+      command = parseAction(raw)
+    } else throw Error('未知操作')
     let point
     if ('x' in command) {
       if (!fixture && process.platform === 'win32' && display.id !== screen.getPrimaryDisplay().id)
@@ -221,7 +243,11 @@ function desktop(win, { fixture = null } = {}) {
           (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused()),
       )
       if (handoff) end()
-      return { ms: performance.now() - started, handoff }
+      return {
+        ms: performance.now() - started,
+        handoff,
+        next: !handoff && driver === input ? next?.() : undefined,
+      }
     } catch {
       driver = undefined
       if (handoff) {

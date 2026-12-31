@@ -48,6 +48,11 @@ module.exports = async (win, fixture) => {
   await waitFor("input.value === '准备 MouseWing 演示' && current().name === '项目笔记'")
   await click('[data-tab=settings]')
   await capture('settings')
+  await click('.probe')
+  await waitFor("!busy && panel.textContent.includes('定位正确')")
+  assert.equal(fixture.frames.length, 1)
+  assert.equal(fixture.frames.pop().goal, '点击绿色矩形的中心')
+  assert.equal(fixture.events.length, 0)
   await js("$('select').value='dark'; $('select').onchange()")
   await waitFor("document.documentElement.classList.contains('dark')")
   await click('[aria-label=保存历史记录]')
@@ -62,8 +67,12 @@ module.exports = async (win, fixture) => {
   await waitFor('window.innerHeight === 84')
   await capture('dark')
 
+  await js("update('setting',{key:'record',value:true})")
+  assert.ok(await js("data.settings.record"))
+  assert.ok(await js("(async()=>!!(await wing.call('run','/do 点击搜索框')).error)()"))
   await fixture.ready
-  await click('[data-tab=desktop]')
+  await js("input.value='/do 点击搜索框';submit()")
+  await waitFor("page==='desktop' && input.value==='点击搜索框'")
   await waitFor('live && live.status && !document.querySelector(".head select").disabled')
   await js("desktopSubmit('/click 42 54')")
   assert.equal(fixture.events.length, 0)
@@ -95,22 +104,62 @@ module.exports = async (win, fixture) => {
     const t=[]
     for(let i=0;i<55;i++){
       const start=performance.now()
-      await desktopSubmit('/move 10 20')
+      await desktopSubmit('鼠标移到 10，20')
       if(i>=5)t.push(performance.now()-start)
     }
     return t.sort((a,b)=>a-b)
   })()`)
   assert.equal(fixture.events.filter((e) => e[0] === 'move').length, 56)
-  console.log('Mock control IPC ms p50', roundtrips[24], 'p95', roundtrips[47])
+  console.log(
+    'Local natural language to mock driver IPC ms p50',
+    roundtrips[24],
+    'p95',
+    roundtrips[47],
+  )
   await js("desktopSubmit('/scroll -3 123 134')")
   assert.deepEqual(fixture.events.at(-1), ['scrollVertical', -3])
+  assert.equal(fixture.frames.length, 0)
+  const count = fixture.events.length
+  await js('submit()')
+  await waitFor("!$('.decision').hidden")
+  assert.equal(fixture.frames.length, 0)
+  await click('.decision .soft')
+  await waitFor("$('.decision .soft').textContent==='确认单击'")
+  assert.equal(fixture.events.length, count)
+  assert.equal(fixture.frames.length, 1)
+  assert.equal(fixture.frames[0].goal, '点击搜索框')
+  assert.ok(fixture.frames[0].width > 0 && fixture.frames[0].width <= 1280)
+  console.log('Synthetic frame + local mock VLM:', await js('live.status.textContent'))
+  await waitFor("$('.target-zoom')?.naturalWidth===264")
+  await capture('decision')
+  await click('.decision .soft')
+  await waitFor("!live.sending && $('.decision span').textContent.includes('第 2 步')")
+  assert.deepEqual(fixture.events.slice(-2), [
+    ['move', 124, 112],
+    ['mouseClick', 'left'],
+  ])
+  assert.equal(fixture.frames.length, 1)
+  await click('.decision .soft')
+  await waitFor("live.status.textContent.includes('已完成')")
+  assert.deepEqual(fixture.frames[1].executed, ['/click 124 112'])
+  await js('submit()')
+  await click('.decision .soft')
+  await waitFor("$('.decision .soft').textContent==='确认单击'")
+  await fixture.source.webContents.executeJavaScript("document.querySelector('div').remove()")
+  await sleep(250)
+  await click('.decision .soft')
+  await waitFor("live.status.textContent.includes('变化')")
+  assert.equal(fixture.events.length, count + 2)
+  assert.ok(!JSON.stringify(await js('data.sessions')).includes('点击搜索框'))
   await js(
-    "window.fixtureTrack=document.querySelector('video').srcObject.getVideoTracks()[0];desktopSubmit('/type Hello')",
+    "window.fixtureTrack=document.querySelector('video').srcObject.getVideoTracks()[0];desktopSubmit('输入「Hello」')",
   )
   await waitFor("!live && window.fixtureTrack.readyState==='ended'")
   assert.deepEqual(fixture.events.at(-1), ['typeText', 'Hello'])
   assert.ok(!JSON.stringify(await js('data.sessions')).includes('Hello'))
   assert.ok(await js("(async()=>!!(await wing.call('desktop:input','/click 100 200')).error)()"))
+  assert.ok(!JSON.stringify(await js("wing.call('state')")).includes('点击搜索框'))
+  await js("update('setting',{key:'record',value:false})")
   fixture.source.destroy()
   const latency = await js(`(async () => {
     const samples = []

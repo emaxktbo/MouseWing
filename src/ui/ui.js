@@ -324,7 +324,45 @@ function settingsView() {
         : '未配置 · 使用 MOUSEWING_CHAT_URL 和 MOUSEWING_MODEL',
     ),
   )
-  panel.append(model)
+  const visual = el('div', 'choice')
+  visual.append(
+    el('span', '', '视觉 · /do'),
+    el(
+      'span',
+      'muted',
+      data.vision
+        ? data.vision.model + ' · ' + data.vision.host
+        : '未配置 · 使用 MOUSEWING_CHAT_URL 和 MOUSEWING_VISION_MODEL',
+    ),
+  )
+  if (data.vision) {
+    const detail = visual.lastChild
+    const test = button(
+      '发送测试图',
+      async () => {
+        if (busy) return
+        working(true)
+        test.disabled = true
+        detail.textContent = '正在测试定位 · Esc 停止'
+        const result = await wing.call('probe')
+        test.disabled = false
+        working(false)
+        detail.textContent =
+          data.vision.host +
+          ' · ' +
+          (result.error ||
+            (result.data.hit ? '定位正确' : '未命中目标') +
+              ' · ' +
+              Math.round(result.data.ms) +
+              ' ms')
+      },
+      null,
+      'soft probe',
+    )
+    test.title = '仅发送合成图形，测试定位与延迟，不采集屏幕或执行动作'
+    visual.append(test)
+  }
+  panel.append(model, visual)
   const foot = el('div', 'footer')
   foot.append(
     button(
@@ -365,9 +403,9 @@ async function submit() {
   if (busy) return wing.call('stop')
   if (page === 'desktop') return desktopSubmit()
   const text = input.value.trim()
-  if (/^\/(?:screen|move|right|click|scroll|key|type)(?:\s|$)/i.test(text)) {
+  if (/^\/(?:do|screen|move|right|click|scroll|key|type)(?:\s|$)/i.test(text)) {
     input.value = ''
-    return desktopView(/^\/screen$/i.test(text) ? '' : text)
+    return desktopView(text.replace(/^\/(?:screen|do)(?:\s+|$)/i, ''))
   }
   if (!text) return input.focus()
   working(true)
@@ -391,6 +429,7 @@ wing.stream((chunk) => {
   }
 })
 input.oninput = () => {
+  if (page === 'desktop') live?.decision?.cancel()
   index = -1
   if (page && !busy && page !== 'desktop') display()
 }

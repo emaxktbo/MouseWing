@@ -108,14 +108,36 @@ function visionArea(d, viewport, video, selected) {
   const ocrLabel = el('label')
   ocrLabel.append(ocr, document.createTextNode('OCR'))
   ocrLabel.title = '系统控件未命中时，在本机识别文字并定位，无需模型'
+  const predict = el('input')
+  predict.type = 'checkbox'
+  predict.checked = true
+  predict.setAttribute('aria-label', '智能区域预测')
+  const predictionLabel = el('label')
+  predictionLabel.append(predict, document.createTextNode('预测'))
+  predictionLabel.title =
+    '需开启缓存和 OCR。根据本次预览中已执行的操作和画面变化优先识别局部，蓝框标出识别范围。'
+  function syncPrediction() {
+    predict.disabled = !reuse.checked || !ocr.checked
+  }
+  predict.onchange = () => {
+    d.decision.cancel()
+    wing.call('desktop:ocr-close')
+    if (ocr.checked) wing.call('desktop:ocr-warm')
+    d.announce(
+      predict.checked
+        ? '已开启智能区域预测 · 仅在本次预览有效'
+        : '已清除预测记录 · OCR 将扫描当前完整范围',
+    )
+  }
   ocr.onchange = () => {
+    syncPrediction()
     d.decision.cancel()
     wing.call(ocr.checked ? 'desktop:ocr-warm' : 'desktop:ocr-close')
     d.announce(ocr.checked ? '本机 OCR 定位已开启' : '自动 OCR 定位已关闭')
   }
   const extract = button('提取文字', () => d.decision.extract(), null, 'extract')
   extract.title = '仅识别当前范围内的文字，无需启用控制'
-  bar.append(summary, reset, profile, cacheLabel, ocrLabel, extract)
+  bar.append(summary, reset, profile, cacheLabel, ocrLabel, predictionLabel, extract)
   let manual = null,
     active = null,
     auto = true,
@@ -136,6 +158,19 @@ function visionArea(d, viewport, video, selected) {
     ]) {
       const extent = attr === 'left' || attr === 'width' ? display.width : display.height
       box.style[attr] = (region[size] * 100) / extent + '%'
+    }
+  }
+  function highlight(frame, rects = []) {
+    viewport.querySelectorAll('.prediction-box').forEach((node) => node.remove())
+    for (const rect of rects) {
+      const outline = el('div', 'prediction-box')
+      const display = selected()
+      const { area, width, height } = frame
+      outline.style.left = (100 * (area.x + (rect.x * area.width) / width)) / display.width + '%'
+      outline.style.top = (100 * (area.y + (rect.y * area.height) / height)) / display.height + '%'
+      outline.style.width = (100 * rect.width * area.width) / width / display.width + '%'
+      outline.style.height = (100 * rect.height * area.height) / height / display.height + '%'
+      viewport.append(outline)
     }
   }
   function refresh() {
@@ -165,9 +200,10 @@ function visionArea(d, viewport, video, selected) {
     changed()
   }
   reuse.onchange = () => {
+    syncPrediction()
     if (!reuse.checked) wing.call('desktop:clear-cache')
     d.decision?.scopeChanged()
-    d.announce(reuse.checked ? '已启用 15 秒本地定位缓存' : '定位缓存已清除，后续请求将重新识别')
+    d.announce(reuse.checked ? '已启用 15 秒本地定位缓存' : '定位缓存与预测记录已清除')
   }
   function coords(e) {
     return { x: e.clientX, y: e.clientY }
@@ -215,6 +251,7 @@ function visionArea(d, viewport, video, selected) {
   video.onresize = refresh
   return {
     bar,
+    highlight,
     skipClick() {
       const skip = suppress
       suppress = false
@@ -240,7 +277,14 @@ function visionArea(d, viewport, video, selected) {
     },
     read() {
       if (drag) throw Error('请先完成框选')
-      return { region: active, profile: profile.value, goal, slow, useCache: reuse.checked }
+      return {
+        region: active,
+        profile: profile.value,
+        goal,
+        slow,
+        useCache: reuse.checked,
+        predict: predict.checked && !predict.disabled,
+      }
     },
     stop() {
       manual = active = drag = null

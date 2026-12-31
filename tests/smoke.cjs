@@ -347,6 +347,75 @@ module.exports = async (win, fixture) => {
       times[18].toFixed(2),
     )
   }
+  // The moving rectangle changes pixels outside the last approved label.
+  // Measure only non-identical frames so exact-cache hits can't inflate speed.
+  const measured = await js(`(async()=>{
+    const times=[]
+    let hits=0
+    for(let i=0;i<45&&times.length<20;i++){
+      await new Promise(resolve=>$('video').requestVideoFrameCallback(resolve))
+      const start=performance.now()
+      await submit()
+      const duration=performance.now()-start
+      if(!$('.decision span').textContent.startsWith('本机 OCR')) throw Error('prediction lost target')
+      if(!live.status.textContent.includes('缓存命中')){
+        times.push(duration)
+        if($('.prediction-box'))hits++
+      }
+      $('.decision button:not(.soft)').click()
+      if($('.prediction-box'))throw Error('prediction outline not cleared')
+    }
+    return {times:times.sort((a,b)=>a-b),hits}
+  })()`)
+  const predicted = measured.times
+  assert.equal(predicted.length, 20)
+  assert.ok(measured.hits > 0)
+  console.log('Region predictions for 20 changed frames', measured.hits)
+  console.log(
+    'Local OCR, submit to suggestion, 20 changed frames with prediction enabled ms p50',
+    predicted[9].toFixed(2),
+    'p95',
+    predicted[18].toFixed(2),
+  )
+  await sleep(140)
+  await js('submit()')
+  assert.ok(
+    await js("$('.prediction-box')!==null && $('.decision span').textContent.includes('预测')"),
+  )
+  await capture('prediction')
+  await click('.decision button:not(.soft)')
+  const scene = async (code) => {
+    await fixture.source.webContents.executeJavaScript(code)
+    await sleep(200)
+    await js('submit()')
+  }
+  await scene(
+    "document.querySelector('div').style.left='410px';document.querySelector('div').style.top='330px'",
+  )
+  assert.ok(
+    await js(
+      "$('.decision span').textContent.startsWith('本机 OCR') && parseFloat($('.aim').style.left)>51 && parseFloat($('.aim').style.top)>70",
+    ),
+  )
+  await click('.decision button:not(.soft)')
+  await scene(`(()=>{
+    const field=document.querySelector('div')
+    const other=field.cloneNode(true)
+    other.id='duplicate'
+    other.style.left='48px';other.style.top='90px'
+    document.body.append(other)
+  })()`)
+  assert.ok(await js("live.status.textContent.includes('同名') && $('.decision').hidden"))
+  assert.equal(fixture.events.length, beforeOcr + 2)
+  await scene(
+    "document.querySelector('#duplicate').remove();document.querySelector('div').style.left='48px';document.querySelector('div').style.top='90px'",
+  )
+  assert.ok(
+    await js("!$('.prediction-box') && $('.decision span').textContent.startsWith('本机 OCR')"),
+  )
+  await click('.decision button:not(.soft)')
+  await click('[aria-label="智能区域预测"]')
+  assert.ok(await js('!live.scope.read().predict'))
   await click('.vision-band input')
   await bench('full', false)
   await drag(370, 150, 50, 80)

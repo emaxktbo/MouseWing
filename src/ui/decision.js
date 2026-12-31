@@ -157,6 +157,7 @@ function decisionPanel(d, video, selected, showPoint) {
   let task, expiry
   function reset() {
     task = null
+    d.scope.highlight()
     output.hidden = true
     output.value = ''
     dismiss.textContent = '取消'
@@ -205,6 +206,7 @@ function decisionPanel(d, video, selected, showPoint) {
         width: frame.width,
         height: frame.height,
         reuse: scope.useCache,
+        predict: !reading && scope.predict,
       })
       if (task !== state) return
       if (result.error) return fail(result.error)
@@ -227,16 +229,27 @@ function decisionPanel(d, video, selected, showPoint) {
       if (!frame.check(c) || !frame.unchanged(hit.box))
         return stale('目标文字已变化或被遮挡，请重新提交')
       state.box = hit.box
-      if (hit.cached) state.timing.hits = 1
+      if (hit.cached || hit.stable) state.timing.hits = 1
       showPoint(c, frame.zoom(c), null, true)
-      label.textContent = '本机 OCR · X ' + c.x + '   Y ' + c.y
+      let route = ''
+      if (hit.regions && !hit.cached) {
+        const pixels = hit.regions.reduce((total, r) => total + r.width * r.height, 0)
+        state.timing.coverage = Math.max(
+          1,
+          Math.round((100 * pixels) / (frame.width * frame.height)),
+        )
+        route = '预测 ' + state.timing.coverage + '% · '
+        label.title = '蓝框为本机 OCR 扫描区域，百分比为占当前范围的面积比例'
+        d.scope.highlight(frame, hit.regions)
+      } else if (hit.expanded) route = '已扩大识别 · '
+      label.textContent = '本机 OCR · ' + route + 'X ' + c.x + '   Y ' + c.y
       accept.textContent = '确认' + { click: '单击', right: '右击', move: '移动' }[c.kind]
       accept.hidden = false
       accept.onclick = (e) => {
         if (e.detail < 2) return approve(state, frame, c)
       }
       d.announce(
-        (hit.cached ? '缓存命中 · ' : '') +
+        (hit.cached ? '缓存命中 · ' : hit.stable ? '目标未变 · ' : '') +
           '识别 ' +
           elapsed(cost) +
           ' ms · 置信度 ' +

@@ -1,7 +1,7 @@
 // Recognition runs on a single, disposable thread. The packaged worker and
 // its resources live together outside the asar. Never resolve a remote URL.
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads')
-const { createHash } = require('node:crypto')
+const { createScanner } = require('./prediction.cjs')
 const path = require('node:path')
 
 function normalize(text) {
@@ -72,7 +72,7 @@ function locate(lines, names) {
   }
   if (hits.length > 1) return { reason: 'OCR 找到多个同名目标，请缩小选区', ambiguous: true }
   if (!hits.length) return { reason: 'OCR 未找到匹配文字' }
-  if (hits[0].confidence < 70) return { reason: 'OCR 识别置信度不足' }
+  if (hits[0].confidence < 70) return { reason: 'OCR 识别置信度不足', uncertain: true }
   return hits[0]
 }
 
@@ -180,18 +180,7 @@ async function engine(packaged) {
   const api = new m.TessBaseAPI()
   if (api.Init('/', 'chi_sim+eng', 1) !== 0) throw Error('OCR init')
   api.SetPageSegMode(11) // sparse UI labels
-  let cache
-  return ({ pixels, width, height, names, region, reuse }) => {
-    const key =
-      names && reuse
-        ? createHash('sha256')
-            .update(JSON.stringify([width, height, region, names]))
-            .update(pixels)
-            .digest('hex')
-        : null
-    if (key && cache?.key === key && performance.now() < cache.until)
-      return { ...cache.hit, cached: true }
-    cache = undefined
+  return createScanner((pixels, width, height, names) => {
     const area = trimWhite(contrast(pixels, width, height), width, height)
     if (!area) return names ? locate([], names) : { text: '' }
     const { x, y, w, h } = area
@@ -219,21 +208,21 @@ async function engine(packaged) {
         hit.box.x += x
         hit.box.y += y
       }
-      if (key && hit.box) cache = { key, hit, until: performance.now() + 15000 }
       return hit
     } finally {
       api.Clear()
       m.HEAPU8.fill(0, ptr, ptr + w * h)
       m._free(ptr)
     }
-  }
+  })
 }
 if (!isMainThread && workerData?.mousewingOCR) {
   engine(workerData.packaged)
-    .then((scan) => {
+    .then((scanner) => {
       parentPort.on('message', (data) => {
         try {
-          parentPort.postMessage(scan(data))
+          if (data.type === 'confirm') return scanner.confirm(data.id)
+          parentPort.postMessage(scanner.run(data))
         } catch {
           parentPort.postMessage({ error: true })
         }
@@ -268,7 +257,7 @@ function recognition(folder) {
     thread.on('error', failed)
     thread.on('exit', failed)
   }
-  function run({ pixels, width, height, region, reuse }, names) {
+  function run({ pixels, width, height, region, reuse, predict, id }, names) {
     if (
       ![width, height].every((n) => Number.isInteger(n) && n >= 1 && n <= 1600) ||
       !(pixels instanceof Uint8Array) ||
@@ -286,9 +275,19 @@ function recognition(folder) {
         else resolve(reply)
       }
       try {
-        worker.postMessage({ pixels, width, height, names, region, reuse: reuse === true }, [
-          pixels.buffer,
-        ])
+        worker.postMessage(
+          {
+            pixels,
+            width,
+            height,
+            names,
+            region,
+            id,
+            predict: predict === true,
+            reuse: reuse === true,
+          },
+          [pixels.buffer],
+        )
       } catch {
         close()
       }
@@ -296,6 +295,9 @@ function recognition(folder) {
   }
   return {
     warm,
+    confirm(id) {
+      worker?.postMessage({ type: 'confirm', id })
+    },
     run,
     close,
     cancel() {

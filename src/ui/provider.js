@@ -16,6 +16,7 @@ function recordTiming(timing, result) {
   const parts = ['总计 ' + elapsed(total)]
   if (result.localMs != null) parts.push('本机解析 ' + elapsed(result.localMs))
   if (result.focusMs != null) parts.push('焦点 ' + elapsed(result.focusMs))
+  if (timing.coverage) parts.push('预测范围 ' + timing.coverage + '%')
   if (timing.ocr != null) parts.push('OCR ' + elapsed(timing.ocr))
   if (timing.lookup != null) parts.push('查找 ' + elapsed(timing.lookup))
   if (result.verifyMs != null) parts.push('复核 ' + elapsed(result.verifyMs))

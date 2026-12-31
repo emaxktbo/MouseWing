@@ -541,6 +541,13 @@ input[type='checkbox'] {
 .desktop-viewport {
   touch-action: none;
 }
+.prediction-box {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed #81bcff;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #0d355580;
+}
 .vision-box {
   position: absolute;
   pointer-events: none;
@@ -557,6 +564,9 @@ input[type='checkbox'] {
 .vision-band span {
   flex: 1;
   font-variant-numeric: tabular-nums;
+}
+.vision-band label:has(input:disabled) {
+  opacity: 0.5;
 }
 .vision-band label {
   display: flex;

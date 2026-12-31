@@ -31,6 +31,7 @@ const files = new Set([
   'src/intent.cjs',
   'src/access.cjs',
   'src/ocr.cjs',
+  'src/prediction.cjs',
   'src/vision.cjs',
   'src/ui/decision.js',
   'src/ui/desktop.js',
@@ -89,6 +90,7 @@ try {
   const core = path.join(stage, 'node_modules', 'tesseract.js-core')
   const resources = [
     path.join(root, 'src', 'ocr.cjs'),
+    path.join(root, 'src', 'prediction.cjs'),
     path.join(core, 'LICENSE'),
     path.join(core, 'tesseract-core-simd-lstm.js'),
     path.join(core, 'tesseract-core-simd-lstm.wasm'),

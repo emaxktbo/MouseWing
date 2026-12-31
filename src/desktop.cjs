@@ -357,6 +357,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
         !win.isDestroyed() &&
         (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused())
       await perform(input, command, point, valid)
+      if (action === 'desktop:confirm-ocr') reader.confirm(value)
       if (focusedText) {
         const checking = performance.now()
         const literal = await focusedText(fillController.signal)

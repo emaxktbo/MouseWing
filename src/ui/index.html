@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MouseWing</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="ui.js"></script>
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="history" viewBox="0 0 24 24">
+        <path d="M3 4v5h5M3 9a9 9 0 1 1 .5 7M12 7v5l3 2" />
+      </symbol>
+      <symbol id="sessions" viewBox="0 0 24 24">
+        <path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5" />
+      </symbol>
+      <symbol id="settings" viewBox="0 0 24 24">
+        <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+        <circle cx="9" cy="7" r="2.5" />
+        <circle cx="15" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></symbol>
+      <symbol id="stop" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+      </symbol>
+      <symbol id="edit" viewBox="0 0 24 24">
+        <path d="M4 16 16 4q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4" />
+      </symbol>
+      <symbol id="delete" viewBox="0 0 24 24">
+        <path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+      <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+    </svg>
+    <main>
+      <div class="bar">
+        <div class="handle" title="MouseWing · 拖动窗口">
+          <img alt="MouseWing" src="../../assets/wing.svg" draggable="false" />
+        </div>
+        <input
+          id="input"
+          autofocus
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="4000"
+          aria-label="输入指令或笔记"
+          placeholder="输入指令或笔记，/help 查看用法"
+        />
+        <nav aria-label="工具"></nav>
+        <button id="submit" title="提交 (Enter)" aria-label="提交">
+          <svg><use href="#send" /></svg>
+        </button>
+      </div>
+      <section id="panel" hidden></section>
+    </main>
+  </body>
+</html>

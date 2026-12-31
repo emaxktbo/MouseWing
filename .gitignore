@@ -1,12 +1,8 @@
-# Swift Package Manager and Xcode
-.build/
-.swiftpm/
-DerivedData/
-xcuserdata/
-*.xcuserstate
-
-# Local configuration and macOS metadata
+node_modules/
+dist/
+coverage/
 .DS_Store
 .env
 .env.*
 !.env.example
+*.log

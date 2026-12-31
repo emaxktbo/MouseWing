@@ -158,7 +158,10 @@ static void walk(Obj node, int depth) {
         Obj states = atspi_accessible_get_state_set(node);
         // ATSPI_STATE_ENABLED, SHOWING, VISIBLE.
         if (states && atspi_state_set_contains(states, 8) && atspi_state_set_contains(states, 25) &&
-            atspi_state_set_contains(states, 30)) {
+            atspi_state_set_contains(states, 30) &&
+            // ATSPI_STATE_EDITABLE, FOCUSED. Do not read the field value.
+            (!focusedOnly || (atspi_state_set_contains(states, 7) &&
+                              atspi_state_set_contains(states, 12)))) {
             int index = match(role, atspi_accessible_get_name(node, NULL));
             if (index >= 0) {
                 Rect *r = bounds(node);
@@ -179,6 +182,12 @@ static void walk(Obj node, int depth) {
 int main(void) {
     if (!read_query() || !load() || !topClient() || atspi_init() != 0)
         return 1;
+    if (focusedOnly) {
+        unsigned long count;
+        Window *active = property(root, "_NET_ACTIVE_WINDOW", &count);
+        if (!active || *active != client)
+            return 1;
+    }
     atspi_set_timeout(100, 150);
     Obj desktop = atspi_get_desktop(0);
     if (!desktop)

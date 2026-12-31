@@ -581,3 +581,21 @@ input[type='checkbox'] {
 #panel:has(.vision-band:not([hidden])) .desktop-tools {
   gap: 3px;
 }
+
+.local-examples {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px;
+  margin-top: 5px;
+}
+.local-examples button {
+  padding: 7px 10px;
+  color: #cae6e4;
+  background: #1c3038;
+  font-size: 12px;
+}
+.local-examples button:hover,
+.local-examples button:focus-visible {
+  color: #80ffdf;
+  background: #24474a;
+}

@@ -120,9 +120,17 @@ module.exports = async (win, fixture) => {
   assert.ok(await js('data.settings.record'))
   assert.ok(await js("(async()=>!!(await wing.call('run','/do 点击搜索框')).error)()"))
   await fixture.ready
+  assert.equal(fixture.controls.warmed, 1)
+  assert.equal(fixture.controls.calls, 0)
+  const networkBefore = { ...fixture.network }
   await js("input.value='/do 点击搜索框';submit()")
   await waitFor("page==='desktop' && input.value==='点击搜索框'")
   await waitFor('live && live.status && !document.querySelector(".head select").disabled')
+  await capture('local')
+  await click('.local-examples button:first-child')
+  assert.equal(await js('input.value'), '下一个标签页')
+  assert.equal(fixture.events.length, 0)
+  await js("input.value='点击搜索框'")
   await js("desktopSubmit('/click 42 54')")
   assert.equal(fixture.events.length, 0)
   const enable = '.head button:not(.soft)'
@@ -150,6 +158,76 @@ module.exports = async (win, fixture) => {
   await waitFor("!live.sending&&live.status.textContent.includes('变化')")
   assert.equal(fixture.events.length, 0)
   assert.equal(fixture.frames.length, 0)
+  const localSamples = await js(`(async()=>{
+    const samples=[]
+    for(let i=0;i<55;i++){
+      const start=performance.now()
+      for(let j=0;j<10;j++)await desktopSubmit(j%2?'鼠标向左移动 1 像素':'鼠标向右移动 1 像素')
+      if(i>=5)samples.push((performance.now()-start)/10)
+    }
+    return samples.sort((a,b)=>a-b)
+  })()`)
+  assert.equal(fixture.events.length, 550)
+  assert.deepEqual(fixture.events.at(-2), ['move', 217, 112])
+  assert.deepEqual(fixture.events.at(-1), ['move', 216, 112])
+  assert.ok(await js("lastTiming.includes('本机解析')"))
+  console.log(
+    '50 batches of 10 warm relative moves through UI and simulated input, mean ms/move p50',
+    localSamples[24],
+    'p95',
+    localSamples[47],
+  )
+  fixture.events.length = 0
+  fixture.controls.answer = 'MANY'
+  await js("input.value='在搜索框输入「MouseWing」';submit()")
+  assert.ok(await js("$('.decision').hidden&&live.status.textContent.includes('未发送文字')"))
+  fixture.controls.answer = 'OK 9000001 7 48 90 336 44 2 0'
+  await js('submit()')
+  assert.equal(await js("$('.decision .soft').textContent"), '确认点击并输入')
+  assert.equal(fixture.events.length, 0)
+  await capture('fill')
+  await click('.decision .soft')
+  await waitFor("!live.sending&&!live.enabled&&live.status.textContent.includes('填框已停止')")
+  assert.deepEqual(fixture.events.splice(0), [
+    ['move', 216, 112],
+    ['mouseClick', 'left'],
+  ])
+  await click(enable)
+  await waitFor('live.enabled')
+  fixture.controls.focused = 'FOCUSED ' + fixture.controls.answer
+  await js('submit()')
+  await click('.decision .soft')
+  await waitFor('!live')
+  assert.deepEqual(fixture.events.splice(0), [
+    ['move', 216, 112],
+    ['mouseClick', 'left'],
+    ['typeText', 'MouseWing'],
+  ])
+  await waitFor("lastTiming.includes('焦点') && !lastTiming.includes('模型')")
+  await js("desktopView('全选并复制')")
+  await click(enable)
+  await waitFor('live.enabled')
+  await js('submit()')
+  await waitFor('!live')
+  const mod = process.platform === 'darwin' ? 'meta' : 'control'
+  assert.deepEqual(
+    fixture.events.splice(0),
+    ['a', 'c'].flatMap((k) => [
+      ['keyDown', mod],
+      ['keyPress', process.platform === 'win32' ? k.toUpperCase() : k],
+      ['keyUp', mod],
+    ]),
+  )
+  assert.equal(fixture.controls.warmed, 1)
+  assert.deepEqual(fixture.network, networkBefore)
+  assert.equal(fixture.frames.length, 0)
+  assert.ok(!JSON.stringify(await js('data.sessions')).includes('在搜索框输入'))
+  console.log(
+    'Local move, select/copy and verified field input: zero model requests and zero new connections',
+  )
+  await js("desktopView('点击搜索框')")
+  await click(enable)
+  await waitFor('live.enabled')
   await click(enable)
   await waitFor('!live.enabled')
   await js("document.querySelector('.head .soft').click()", true)

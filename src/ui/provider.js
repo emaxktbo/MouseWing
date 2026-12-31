@@ -14,6 +14,8 @@ function networkLabel(network) {
 function recordTiming(timing, result) {
   const total = performance.now() - timing.start
   const parts = ['总计 ' + elapsed(total)]
+  if (result.localMs != null) parts.push('本机解析 ' + elapsed(result.localMs))
+  if (result.focusMs != null) parts.push('焦点 ' + elapsed(result.focusMs))
   if (timing.lookup != null) parts.push('查找 ' + elapsed(timing.lookup))
   if (result.verifyMs != null) parts.push('复核 ' + elapsed(result.verifyMs))
   if (timing.hits) parts.push('缓存 ' + timing.hits + ' 次')
@@ -84,7 +86,7 @@ function providerView(message = '') {
     saved.source === 'session' || saved.source === 'env',
   )
   const preheat = option('preheat', '预热连接', saved.preheat !== false)
-  preheat.title = '应用配置或使用屏幕面板时提前建立连接，不发送 Key、画面或指令。'
+  preheat.title = '应用配置、开始感知或准备视觉任务时提前建立连接，不发送 Key、画面或指令。'
   withoutKey.onchange = () => {
     key.value = ''
     key.disabled = withoutKey.checked

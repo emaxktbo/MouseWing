@@ -14,6 +14,18 @@ const aliases = [
   ['返回', 'Back'],
   ['刷新', 'Refresh'],
   ['关闭', 'Close'],
+  ['用户名', '用户名输入框', 'Username', 'User name'],
+  ['邮箱', '电子邮箱', 'Email', 'E-mail', 'Email address'],
+  ['标题', 'Title'],
+  ['名称', 'Name'],
+  ['打开', 'Open'],
+  ['下载', 'Download'],
+  ['前进', 'Forward'],
+  ['上一页', 'Previous page'],
+  ['下一页', 'Next page'],
+  ['帮助', 'Help'],
+  ['更多', 'More'],
+  ['菜单', 'Menu'],
 ]
 
 function namedAction(raw) {
@@ -51,6 +63,30 @@ function namedAction(raw) {
   return { kind, role, label, names: group || [label] }
 }
 
+// Keep the literal out of the accessibility query, network and history.
+// Require one quoted, bounded value and an explicit field (never a button).
+function fieldIntent(raw) {
+  const text = raw.trim().replace(/^(?:请\s*|帮我\s*|please\s+)+/i, '')
+  const into = text.match(/^type\s+"([^"]+)"\s+into (?:the )?(.{1,80})$/i)
+  const match = text.match(
+    /^(?:(?:点击|单击|点一下)\s*(.{1,80}?)\s*[,，]?\s*(?:并|然后|再|并且)\s*输入|在\s*(.{1,80}?)\s*(?:中|里)?\s*输入|click (?:the )?(.{1,80}?) (?:and|then) type)\s*(?:「([^」]+)」|“([^”]+)”|"([^"]+)"|『([^』]+)』)[。！!]?$/i,
+  )
+  if (!match && !into) return null
+  const label = (into?.[2] || match[1] || match[2] || match[3]).trim()
+  const literal = into?.[1] || match[4] || match[5] || match[6] || match[7]
+  const query = namedAction('点击' + label)
+  if (
+    !query ||
+    query.role !== 2 ||
+    /密码|口令|验证码|密钥|password|passcode|token|secret|\bpin\b/i.test(label) ||
+    /然后|并|再|接着|输入.+输入|点击|不要|取消|[;,；，]|\b(and|then|click)\b/i.test(label)
+  )
+    throw Error('仅支持明确的普通输入框，请检查名称或分步操作')
+  if (literal.length > 64 || /[\x00-\x1f\x7f\u2028\u2029]/.test(literal))
+    throw Error('填框仅支持最多 64 个字符的单行原文')
+  return { query, literal }
+}
+
 function lookupPath(packaged, platform = process.platform) {
   const folder = packaged ? process.resourcesPath : path.join(__dirname, '..', 'dist', 'dev')
   return path.join(folder, 'mousewing-lookup' + (platform === 'win32' ? '.exe' : ''))
@@ -80,7 +116,11 @@ function scan(executable, query, signal) {
   const input =
     query === null
       ? 'warm\n'
-      : [process.pid + ' ' + query.role + ' ' + query.names.length, ...query.names, ''].join('\n')
+      : [
+          process.pid + ' ' + query.role + ' ' + query.names.length + (query.focused ? ' 1' : ''),
+          ...query.names,
+          '',
+        ].join('\n')
   return new Promise((resolve) => {
     const child = execFile(
       executable,
@@ -141,13 +181,14 @@ function controlFinder(read, convert, now = () => performance.now()) {
   function ensure(job) {
     if (job !== pending || now() > job.expires) throw Error('控件建议已失效，请重新提交')
   }
-  async function find(query, bounds) {
+  async function find(query, bounds, literal) {
     cancel()
     const start = now()
     const job = (pending = {
       controller: new AbortController(),
       id: ++serial,
       query,
+      literal,
       expires: start + 12000,
     })
     const line = await read(query, job.controller.signal)
@@ -169,7 +210,7 @@ function controlFinder(read, convert, now = () => performance.now()) {
     job.line = line
     job.command = match.command
     job.expires = now() + 12000
-    return { ...match, id: job.id, state: 'native', ms }
+    return { ...match, id: job.id, state: 'native', ms, fill: !!literal }
   }
   async function take(id) {
     const job = pending
@@ -182,11 +223,23 @@ function controlFinder(read, convert, now = () => performance.now()) {
       const latest = await read(job.query, job.controller.signal)
       ensure(job)
       if (latest !== job.line) throw Error('窗口或控件已变化，已取消操作')
-      return { command: job.command, verifyMs: now() - start }
+      const result = { command: job.command, verifyMs: now() - start }
+      if (job.literal) {
+        let consumed = false
+        result.focusedText = async (signal) => {
+          if (consumed || signal.aborted || now() > job.expires) return null
+          consumed = true
+          const focused = await read({ ...job.query, focused: true }, signal)
+          return !signal.aborted && focused === 'FOCUSED ' + job.line && now() <= job.expires
+            ? job.literal
+            : null
+        }
+      }
+      return result
     } finally {
       if (job === pending) cancel()
     }
   }
   return { find, take, cancel }
 }
-module.exports = { namedAction, lookupPath, scan, locate, controlFinder }
+module.exports = { namedAction, fieldIntent, lookupPath, scan, locate, controlFinder }

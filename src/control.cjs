@@ -55,6 +55,15 @@ function parseAction(raw, platform = process.platform) {
   return { kind, x: Number(coords[0]), y: Number(coords[1]) }
 }
 
+// Only locally generated navigation/copy templates can contain multiple chords.
+function parseLocal(raw, platform = process.platform) {
+  if (!Array.isArray(raw)) return parseAction(raw, platform)
+  const keys = raw.map((step) => parseAction(step, platform))
+  if (!keys.length || keys.length > 10 || keys.some((step) => step.kind !== 'key'))
+    throw Error('本机组合操作无效')
+  return { kind: 'keys', keys }
+}
+
 function targetPoint(action, bounds, convert, overlay) {
   const { x, y } = action
   if (x >= bounds.width || y >= bounds.height || x < 0 || y < 0) throw Error('目标超出所选屏幕')
@@ -72,6 +81,14 @@ function targetPoint(action, bounds, convert, overlay) {
 }
 
 async function perform(driver, action, point, valid = () => true) {
+  if (!valid()) throw Error('已停止')
+  if (action.kind === 'keys') {
+    for (const [i, chord] of action.keys.entries()) {
+      if (i) await new Promise((resolve) => setImmediate(resolve))
+      await perform(driver, chord, null, valid)
+    }
+    return
+  }
   if (action.kind === 'type') {
     const chars = Array.from(action.text)
     for (let start = 0; start < chars.length; start += 24) {
@@ -130,4 +147,4 @@ async function moveVerified(driver, point, valid) {
 function nativeTarget(platform, arch) {
   return platform + '-' + arch + { win32: '-msvc', linux: '-gnu', darwin: '' }[platform]
 }
-module.exports = { parseAction, targetPoint, perform, nativeTarget, moveVerified }
+module.exports = { parseAction, parseLocal, targetPoint, perform, nativeTarget, moveVerified }

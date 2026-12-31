@@ -154,12 +154,18 @@ function decisionPanel(d, video, selected, showPoint) {
       label.textContent = '本机定位 · X ' + c.x + '   Y ' + c.y
       label.title = state.label
       accept.hidden = false
-      accept.textContent = '确认' + { click: '单击', move: '移动', right: '右击' }[c.kind]
+      accept.textContent = state.fill
+        ? '确认点击并输入'
+        : '确认' + { click: '单击', move: '移动', right: '右击' }[c.kind]
       accept.onclick = (event) => {
         if (event.detail < 2) approve(state, null, c)
       }
       showPoint(c, null, state)
-      d.announce('查找 ' + elapsed(state.ms) + ' ms · 未发送画面 · 12 秒内确认，执行前将再次核对')
+      d.announce(
+        state.fill
+          ? '本机填框 · 请核对上方原文 · 不按回车 · 12 秒内确认'
+          : '查找 ' + elapsed(state.ms) + ' ms · 未发送画面 · 12 秒内确认，执行前将再次核对',
+      )
       expiry = setTimeout(() => cancel('建议已过期，请重新提交'), 12000)
       return
     }
@@ -249,7 +255,7 @@ function decisionPanel(d, video, selected, showPoint) {
             ? '输入「' + c.text + '」到前台应用'
             : '返回前台应用')
       accept.hidden = false
-      accept.textContent = '确认' + name
+      accept.textContent = state.fill ? '确认点击并输入' : '确认' + name
       // Move focus away from the send button before changing its meaning.
       accept.blur()
       state.ready = performance.now()
@@ -294,6 +300,7 @@ function decisionPanel(d, video, selected, showPoint) {
     } else reset()
     d.sending = true
     const result = await wing.call(local ? 'desktop:confirm-control' : 'desktop:approve', state.id)
+    const duration = result.data ? recordTiming(state.timing, result.data) : ''
     if (local) {
       if (task !== state) {
         d.sending = false
@@ -301,7 +308,6 @@ function decisionPanel(d, video, selected, showPoint) {
       }
       reset()
     }
-    const duration = result.data ? recordTiming(state.timing, result.data) : ''
     d.sending = false
     if (live !== d) return
     if (result.error) {

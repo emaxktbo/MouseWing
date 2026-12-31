@@ -60,7 +60,7 @@ async function desktopSubmit(command) {
     display()
     return
   }
-  d.announce('已执行 · ' + duration)
+  d.announce('本机已执行 · ' + duration)
 }
 
 async function desktopView(prefill = '') {
@@ -117,10 +117,27 @@ async function desktopView(prefill = '') {
   viewport.hidden = true
   const intro = el('div', 'desktop-intro')
   icon(intro, 'desktop', '本地预览')
-  intro.append(
-    el('strong', '', '实时感知'),
-    el('span', '', '按名称查找控件无需截图 · 视觉分析需确认发送'),
-  )
+  intro.append(el('strong', '', '本机指令'), el('span', '', '无需截图或模型 · 点击示例填入指令'))
+  const examples = el('div', 'local-examples')
+  for (const sample of [
+    '下一个标签页',
+    '全选并复制',
+    '鼠标向右移动 50 像素',
+    '在搜索框输入「MouseWing」',
+  ]) {
+    const item = button(sample, () => {
+      if (d.sending) return
+      d.decision.cancel()
+      input.value = sample
+      input.focus()
+      const pos = sample.indexOf('「')
+      if (pos >= 0) input.setSelectionRange(pos + 1, sample.length - 1)
+      d.announce(d.enabled ? '已填入本机指令 · 核对后按回车' : '已填入示例 · 启用控制后按回车')
+    })
+    item.title = '填入输入框，暂不执行'
+    examples.append(item)
+  }
+  intro.append(examples)
   stage.append(intro, viewport)
   const tools = el('div', 'desktop-tools')
   const coords = el('strong', '', '选择目标点')

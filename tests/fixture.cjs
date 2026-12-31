@@ -61,12 +61,17 @@ module.exports = (BrowserWindow) => {
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(decision) } }] }))
   })
   server.on('connection', () => network.connections++)
-  const controls = { answer: 'OK 9000001 7 48 90 336 44 2 0', calls: 0 }
+  const controls = { answer: 'OK 9000001 7 48 90 336 44 2 0', calls: 0, warmed: 0 }
   return {
     controls,
     network,
     async lookup(query) {
+      if (query === null) {
+        controls.warmed++
+        return 'READY'
+      }
       controls.calls++
+      if (query.focused) return controls.focused || 'MISS'
       return query.names.includes('搜索') ? controls.answer : 'MISS'
     },
     frames,

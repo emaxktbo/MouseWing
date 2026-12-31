@@ -61,6 +61,20 @@ static void inspect(IUIAutomation *ui, HWND window, DWORD pid, IUIAutomationElem
         FAILED(IUIAutomationElement_get_CurrentIsEnabled(e, &enabled)) || !enabled ||
         FAILED(IUIAutomationElement_get_CurrentIsOffscreen(e, &hidden)) || hidden)
         return;
+    if (focusedOnly) {
+        BOOL focused = FALSE;
+        if (GetForegroundWindow() != window ||
+            FAILED(IUIAutomationElement_get_CurrentHasKeyboardFocus(e, &focused)) || !focused)
+            return;
+        VARIANT readOnly;
+        VariantInit(&readOnly);
+        bool writable = SUCCEEDED(IUIAutomationElement_GetCurrentPropertyValue(
+                            e, UIA_ValueIsReadOnlyPropertyId, &readOnly)) &&
+                        V_VT(&readOnly) == VT_BOOL && V_BOOL(&readOnly) == VARIANT_FALSE;
+        VariantClear(&readOnly);
+        if (!writable)
+            return;
+    }
     BSTR name = NULL;
     if (FAILED(IUIAutomationElement_get_CurrentName(e, &name)) || !name)
         return;

@@ -1,8 +1,15 @@
 const path = require('node:path')
 const { app, desktopCapturer, globalShortcut, screen, systemPreferences } = require('electron')
-const { parseAction, targetPoint, perform, nativeTarget, moveVerified } = require('./control.cjs')
+const {
+  parseAction,
+  parseLocal,
+  targetPoint,
+  perform,
+  nativeTarget,
+  moveVerified,
+} = require('./control.cjs')
 
-const { namedAction, lookupPath, scan, controlFinder } = require('./access.cjs')
+const { namedAction, fieldIntent, lookupPath, scan, controlFinder } = require('./access.cjs')
 const { intent } = require('./intent.cjs')
 const { regionBounds } = require('./ui/region.js')
 const { planner } = require('./vision.cjs')
@@ -36,11 +43,27 @@ function nativeInput() {
 function desktop(win, { fixture = null, vision = null } = {}) {
   let plan = planner(vision)
   let warmed = false
-  const finder = controlFinder(
-    fixture ? fixture.lookup : (query, signal) => scan(lookupPath(app.isPackaged), query, signal),
-    (point) => (fixture || process.platform === 'darwin' ? point : screen.screenToDipPoint(point)),
+  const lookup = fixture
+    ? fixture.lookup
+    : (query, signal) => scan(lookupPath(app.isPackaged), query, signal)
+  // New binaries can have a slow first launch. Null exits before accessing any UI service.
+  // Do not wait for the helper on the window or input path.
+  async function warmLookup() {
+    if (warmed || (wayland && !fixture) || win.isDestroyed()) return
+    warmed = true
+    try {
+      warmed = (await lookup(null, new AbortController().signal)) === 'READY'
+    } catch {
+      warmed = false
+    }
+  }
+  win.webContents.once('did-finish-load', () => setImmediate(warmLookup))
+  const finder = controlFinder(lookup, (point) =>
+    fixture || process.platform === 'darwin' ? point : screen.screenToDipPoint(point),
   )
+  let fillController
   function cancel() {
+    fillController?.abort()
     finder.cancel()
     plan.cancel()
   }
@@ -95,6 +118,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       !selected
     )
       return grant({})
+    if (vision?.preheat) vision.channel.warm()
     if (fixture) return grant({ video: fixture.source.webContents.mainFrame })
     const epoch = generation
     let source
@@ -156,18 +180,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       if (!resolve(value)) throw Error('屏幕已断开')
       end(false)
       selected = value
-      if (vision?.preheat) vision.channel.warm()
-      if (!warmed && !fixture && !wayland) {
-        warmed = true
-        void scan(lookupPath(app.isPackaged), null, new AbortController().signal).then(
-          (reply) => {
-            warmed = reply === 'READY'
-          },
-          () => {
-            warmed = false
-          },
-        )
-      }
+      warmLookup()
       watch()
       return { emergency }
     }
@@ -194,10 +207,11 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     if (action === 'desktop:mask') return panelRect()
     if (action === 'desktop:cache') return plan.lookup(value, display.bounds)
     if (action === 'desktop:decide') return plan.decide(value, display.bounds)
-    let command, next, verifyMs
+    let command, next, verifyMs, focusedText, focusMs
+    const localStart = performance.now()
     if (action === 'desktop:confirm-control') {
       const epoch = generation
-      ;({ command, verifyMs } = await finder.take(value))
+      ;({ command, verifyMs, focusedText } = await finder.take(value))
       if (!active() || !focused() || !driver || epoch !== generation || executing || transferring)
         throw Error('窗口状态已改变，请重新提交')
     } else if (action === 'desktop:approve') {
@@ -206,11 +220,22 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       cancel()
       const region = value?.region ? regionBounds(value.region, display.bounds) : null
       if (region) value = value.text
-      const raw = intent(value, display.bounds, process.platform, panelRect())
+      const cursor = () => {
+        if (wayland && !fixture) throw Error('当前 Wayland 无法核对鼠标位置')
+        if (fixture) {
+          const [x, y] = driver.getMousePosition()
+          return { x, y }
+        }
+        const p = screen.getCursorScreenPoint()
+        return { x: p.x - display.bounds.x, y: p.y - display.bounds.y }
+      }
+      const raw = intent(value, display.bounds, process.platform, panelRect, cursor, region)
       if (!raw) {
-        const query = namedAction(value)
+        const field = fieldIntent(value)
+        if (field && wayland && !fixture) throw Error('填框需要 X11 辅助功能，未发送文字')
+        const query = field?.query || namedAction(value)
         if (query && (!wayland || fixture)) {
-          const result = await finder.find(query, display.bounds)
+          const result = await finder.find(query, display.bounds, field?.literal)
           if (!active() || !focused() || !driver) {
             cancel()
             throw Error('窗口状态已改变，请重新提交')
@@ -228,13 +253,15 @@ function desktop(win, { fixture = null, vision = null } = {}) {
             finder.cancel()
             result.reason = '系统控件位于选区外'
           }
+          if (field) throw Error(result.reason + ' · 已停止填框，未发送文字')
           if (!vision) throw Error(result.reason + ' · 可在预览中手动选点或配置视觉模型')
           return { ...plan.prepare(value), reason: result.reason, lookup: result.ms }
         }
         return plan.prepare(value)
       }
-      command = parseAction(raw)
+      command = parseLocal(raw)
     } else throw Error('未知操作')
+    const localMs = action === 'desktop:input' ? performance.now() - localStart : undefined
     let point
     if ('x' in command) {
       if (!fixture && process.platform === 'win32' && display.id !== screen.getPrimaryDisplay().id)
@@ -254,7 +281,8 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     timeout()
     const input = driver
     // Keyboard actions go to the previously active application. Never type into the bar.
-    const handoff = ['key', 'type'].includes(command.kind)
+    const handoff = !!focusedText || ['key', 'keys', 'type'].includes(command.kind)
+    if (focusedText) fillController = new AbortController()
     if (handoff && !fixture) {
       const epoch = generation
       transferring = true
@@ -280,6 +308,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
           throw Error('焦点未转移，操作已取消')
       } catch (error) {
         end()
+        fillController = undefined
         if (!win.isDestroyed() && epoch + 1 === generation) {
           if (process.platform === 'darwin') app.show()
           win.show()
@@ -292,31 +321,38 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     const started = performance.now()
     executing = true
     try {
-      await perform(
-        input,
-        command,
-        point,
-        () =>
-          driver === input &&
-          !win.isDestroyed() &&
-          (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused()),
-      )
+      const valid = () =>
+        driver === input &&
+        !fillController?.signal.aborted &&
+        !win.isDestroyed() &&
+        (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused())
+      await perform(input, command, point, valid)
+      if (focusedText) {
+        const checking = performance.now()
+        const literal = await focusedText(fillController.signal)
+        focusMs = performance.now() - checking
+        if (!literal || !valid()) throw Error('未确认焦点')
+        await perform(input, parseAction('/type ' + literal), null, valid)
+      }
       if (handoff) end()
       return {
-        ms: performance.now() - started,
+        ms: performance.now() - started - (focusMs || 0),
+        localMs,
+        focusMs,
         verifyMs,
         handoff,
         next: !handoff && driver === input ? next?.() : undefined,
       }
     } catch {
       driver = undefined
-      if (handoff) {
-        end()
+      if (handoff && selected && !win.isDestroyed() && !fixture) {
         if (process.platform === 'darwin') app.show()
         win.show()
       }
+      if (focusedText) throw Error('填框已停止，请检查焦点和已输入内容，控制已停用')
       throw Error('原生输入失败或鼠标位置已变化，控制已停用')
     } finally {
+      fillController = undefined
       executing = false
       if (!handoff && !active()) end()
     }

@@ -33,6 +33,13 @@ static bool pointBelongs(AXUIElementRef candidate, CGPoint p) {
     }
     return false;
 }
+static bool focusedEdit(AXUIElementRef e, unsigned long pid) {
+    Boolean writable = false;
+    return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == (pid_t)pid &&
+           [attribute(e, @"AXFocused") isEqual:@YES] &&
+           AXUIElementIsAttributeSettable(e, kAXValueAttribute, &writable) == kAXErrorSuccess &&
+           writable;
+}
 static void walk(AXUIElementRef e, unsigned long pid, uint64_t window, int depth) {
     if (hits > 1 || incomplete)
         return;
@@ -65,7 +72,7 @@ static void walk(AXUIElementRef e, unsigned long pid, uint64_t window, int depth
             }
             if (index < 0 && [v[3] isEqual:@"AXSearchField"])
                 index = match(role, "Search");
-            if (index >= 0) {
+            if (index >= 0 && (!focusedOnly || focusedEdit(e, pid))) {
                 id position = attribute(e, @"AXPosition"), size = attribute(e, @"AXSize");
                 CGPoint p;
                 CGSize s;

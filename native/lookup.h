@@ -8,7 +8,7 @@
 #include <ctype.h>
 
 enum Role { ANY, BUTTON, EDIT, LINK, CHECK, TAB };
-static int owner, wanted;
+static int owner, wanted, focusedOnly;
 static char labels[8][384];
 static int count, hits, visits;
 static bool incomplete;
@@ -27,7 +27,8 @@ static bool read_query(void) {
         puts("READY");
         exit(0);
     }
-    if (sscanf(header, "%d %d %d", &owner, &wanted, &count) != 3 || owner <= 0 || wanted < ANY ||
+    if (sscanf(header, "%d %d %d %d", &owner, &wanted, &count, &focusedOnly) < 3 ||
+        (focusedOnly && wanted != EDIT) || owner <= 0 || wanted < ANY ||
         wanted > TAB || count < 1 || count > 8)
         return false;
     for (int i = 0; i < count; i++) {
@@ -73,8 +74,12 @@ static int report(void) {
         puts("SKIP");
     else if (!hits)
         puts("MISS");
-    else
+    else {
+        // Legacy helpers must never satisfy a post-click focus check.
+        if (focusedOnly)
+            fputs("FOCUSED ", stdout);
         printf("OK %lu %llu %d %d %d %d %d %d\n", found.pid, (unsigned long long)found.window, found.x,
                found.y, found.width, found.height, found.role, found.index);
+    }
     return 0;
 }

@@ -84,3 +84,7 @@ npm run pack
 - 开发预览包不含正式发行签名或公证。macOS 构建使用本地临时签名。
 
 核心逻辑位于 `src/commands.cjs`、`src/store.cjs` 和 `src/chat.cjs`。Electron 主进程处理系统调用，`src/preload.cjs` 提供受限的消息接口，界面位于 `src/ui/`。
+
+### 三端持续集成模板
+
+[desktop.yml.example](docs/desktop.yml.example) 包含 Windows、macOS 和 Ubuntu 的安装、测试和打包步骤，目前未启用。拥有工作流写入权限的维护者可将其保存为 `.github/workflows/desktop.yml` 并提交。启用后在推送到 main 或发起拉取请求时运行，也可手动启动。

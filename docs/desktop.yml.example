@@ -1,0 +1,32 @@
+name: Desktop checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Desktop smoke test
+        if: runner.os != 'Linux'
+        run: npm run smoke
+      - name: Desktop smoke test on X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run smoke
+      - run: npm run pack

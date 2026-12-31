@@ -3,7 +3,7 @@ const input = $('#input'),
   panel = $('#panel'),
   send = $('#submit')
 const media = matchMedia('(prefers-color-scheme: dark)')
-const tabs = { history: '历史记录', sessions: '会话管理', settings: '设置' }
+const tabs = { desktop: '屏幕与控制', history: '历史记录', sessions: '会话管理', settings: '设置' }
 let data,
   page = '',
   busy = false,
@@ -52,6 +52,7 @@ new ResizeObserver(() =>
 ).observe($('main'))
 
 function display(next = '') {
+  if (page === 'desktop') closeDesktop()
   page = next
   panel.replaceChildren()
   panel.hidden = !next
@@ -349,7 +350,9 @@ function settingsView() {
 function toggle(tab) {
   if (busy) return
   if (page === tab) return display()
-  ;({ history: historyView, sessions: sessionsView, settings: settingsView })[tab]()
+  ;({ desktop: desktopView, history: historyView, sessions: sessionsView, settings: settingsView })[
+    tab
+  ]()
 }
 function working(value) {
   busy = value
@@ -360,7 +363,12 @@ function working(value) {
 }
 async function submit() {
   if (busy) return wing.call('stop')
+  if (page === 'desktop') return desktopSubmit()
   const text = input.value.trim()
+  if (/^\/(?:screen|move|right|click|scroll|key|type)(?:\s|$)/i.test(text)) {
+    input.value = ''
+    return desktopView(/^\/screen$/i.test(text) ? '' : text)
+  }
   if (!text) return input.focus()
   working(true)
   answer('正在处理…', '')
@@ -384,11 +392,12 @@ wing.stream((chunk) => {
 })
 input.oninput = () => {
   index = -1
-  if (page && !busy) display()
+  if (page && !busy && page !== 'desktop') display()
 }
 input.onkeydown = (e) => {
   if (e.isComposing || busy) return
   if (e.key === 'Enter') submit()
+  if (page === 'desktop') return
   if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
     e.preventDefault()
     if (index === -1) draft = input.value
@@ -409,6 +418,7 @@ document.onkeydown = (e) => {
   if ((!e.ctrlKey && !e.metaKey) || busy) return
   const action = {
     n: newSession,
+    d: () => toggle('desktop'),
     ',': () => toggle('settings'),
     k: () => toggle('history'),
     j: () => toggle('sessions'),

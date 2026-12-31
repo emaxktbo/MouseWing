@@ -27,7 +27,8 @@ let win,
   pending,
   registered = false,
   quitting = false
-let model = null
+let model = null,
+  desktopControl
 app.setName('MouseWing')
 if (smoke) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'mousewing-test-')))
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
@@ -35,12 +36,17 @@ app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
 function show() {
   if (!win) return
   if (win.isMinimized()) win.restore()
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const area = (
+    process.platform === 'linux' && process.env.WAYLAND_DISPLAY
+      ? screen.getPrimaryDisplay()
+      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  ).workArea
   const [width, height] = win.getSize()
   win.setPosition(
     area.x + Math.round((area.width - width) / 2),
     area.y + Math.max(0, Math.min(Math.round(area.height * 0.23), area.height - height)),
   )
+  if (process.platform === 'darwin' && app.isHidden()) app.show()
   win.show()
   win.focus()
   win.webContents.send('focus-input')
@@ -72,6 +78,8 @@ async function run(input) {
   if (typeof input !== 'string' || !input.trim() || input.length > 4000)
     throw Error('请输入 1 到 4000 个字符')
   input = input.trim()
+  if (/^\/(?:type|move|click|right|key|scroll|screen)(?:\s|$)/i.test(input))
+    throw Error('请在屏幕面板内执行控制指令')
   const controller = new AbortController()
   pending = controller
   try {
@@ -110,6 +118,8 @@ async function run(input) {
 function handle(event, action, value) {
   if (event.sender !== win.webContents || event.senderFrame.url !== pathToFileURL(page).href)
     throw Error('拒绝未知页面')
+  if (typeof action === 'string' && action.startsWith('desktop:'))
+    return desktopControl.handle(action, value)
   if (action === 'state') return snapshot()
   if (action === 'stop') return pending?.abort()
   if (action === 'hide') return tray || registered ? win.hide() : win.minimize()
@@ -157,14 +167,17 @@ async function start() {
     title: 'MouseWing',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      offscreen: smoke,
+      backgroundThrottling: !smoke,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
     },
   })
+  const fixture = smoke ? require('../tests/fixture.cjs')(BrowserWindow) : null
+  desktopControl = require('./desktop.cjs').desktop(win, { fixture })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.webContents.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))
   win.on('close', (event) => {
     if (!quitting && (tray || registered)) {
       event.preventDefault()
@@ -202,7 +215,7 @@ async function start() {
   }
   await win.loadFile(page)
   if (smoke) {
-    await require('../tests/smoke.cjs')(win)
+    await require('../tests/smoke.cjs')(win, fixture)
     app.exit(0)
   } else show()
 }

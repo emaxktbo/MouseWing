@@ -13,7 +13,7 @@ function local(input, now = new Date()) {
   const text = input.trim().toLowerCase()
   if (['帮助', '/help', 'help', '?'].includes(text)) {
     return {
-      text: '试试「打开下载」「时间」「日期」「125 * 8」。输入 /ask 加问题可使用已配置的模型。',
+      text: '试试「打开下载」「时间」「日期」「125 * 8」。/screen 打开屏幕与控制，/ask 向已配置的模型提问。',
     }
   }
   if (['时间', '现在几点', 'time'].includes(text))

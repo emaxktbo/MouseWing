@@ -2,6 +2,8 @@ import { packager } from '@electron/packager'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
+import os from 'node:os'
+import { nativeTarget } from '../src/control.cjs'
 import checks from './check-secrets.cjs'
 import { fileURLToPath } from 'node:url'
 
@@ -20,6 +22,11 @@ const files = new Set([
   'src/preload.cjs',
   'src/chat.cjs',
   'src/commands.cjs',
+  'src/control.cjs',
+  'src/desktop.cjs',
+  'src/ui/desktop.js',
+  'src/ui/frames.js',
+  'src/ui/analysis.js',
   'src/store.cjs',
   'src/ui/index.html',
   'src/ui/ui.js',
@@ -34,24 +41,66 @@ for (const name of [...directories, ...files]) {
     if (issue) throw Error(name + ' ' + issue)
   }
 }
-const [folder] = await packager({
-  dir: root,
-  name: 'MouseWing',
-  platform,
-  arch,
-  out: path.join(root, 'dist'),
-  overwrite: true,
-  asar: true,
-  appBundleId: 'io.github.emaxktbo.mousewing',
-  icon: platform === 'darwin' ? path.join(root, 'assets/wing.icns') : undefined,
-  // Only the runtime, icons and app manifest belong in releases.
-  ignore: (file) => {
-    const name = file.replaceAll('\\', '/').replace(/^\//, '')
-    return !!name && !directories.has(name) && !files.has(name)
-  },
-  prune: false,
-})
-if (platform === 'darwin' && process.platform === 'darwin') {
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', path.join(folder, 'MouseWing.app')])
+// Resolve one platform binary from the integrity-pinned lockfile. No project
+// secrets, npm configuration files or dev dependencies enter the native folder.
+const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'mousewing-native-'))
+try {
+  for (const n of ['package.json', 'package-lock.json'])
+    fs.copyFileSync(path.join(root, n), path.join(stage, n))
+  execFileSync(
+    process.execPath,
+    [
+      process.env.npm_execpath,
+      'ci',
+      '--ignore-scripts',
+      '--omit=dev',
+      '--no-fund',
+      '--no-audit',
+      '--os=' + platform,
+      '--cpu=' + arch,
+    ],
+    { cwd: stage, stdio: 'inherit' },
+  )
+  const target = nativeTarget(platform, arch)
+  const modules = path.join(stage, 'node_modules', '@touchifyapp')
+  const native = path.join(modules, 'enigo-' + target, 'enigo.' + target + '.node')
+  const license = path.join(stage, 'Enigo-LICENSE.txt')
+  fs.copyFileSync(path.join(modules, 'enigo', 'LICENSE'), license)
+  for (const resource of [native, license]) {
+    if (
+      !fs.lstatSync(resource).isFile() ||
+      checks.inspect(path.basename(resource), fs.readFileSync(resource))
+    )
+      throw Error('原生输入组件未通过检查')
+  }
+  const [folder] = await packager({
+    extraResource: [native, license],
+    dir: root,
+    name: 'MouseWing',
+    platform,
+    arch,
+    out: path.join(root, 'dist'),
+    overwrite: true,
+    asar: true,
+    appBundleId: 'io.github.emaxktbo.mousewing',
+    icon: platform === 'darwin' ? path.join(root, 'assets/wing.icns') : undefined,
+    // Only the runtime, icons and app manifest belong in releases.
+    ignore: (file) => {
+      const name = file.replaceAll('\\', '/').replace(/^\//, '')
+      return !!name && !directories.has(name) && !files.has(name)
+    },
+    prune: false,
+  })
+  if (platform === 'darwin' && process.platform === 'darwin') {
+    execFileSync('codesign', [
+      '--force',
+      '--deep',
+      '--sign',
+      '-',
+      path.join(folder, 'MouseWing.app'),
+    ])
+  }
+  console.log(folder)
+} finally {
+  fs.rmSync(stage, { recursive: true, force: true })
 }
-console.log(folder)

@@ -1,0 +1,240 @@
+const path = require('node:path')
+const { app, desktopCapturer, globalShortcut, screen, systemPreferences } = require('electron')
+const { parseAction, targetPoint, perform, nativeTarget } = require('./control.cjs')
+
+const panicKey = 'CommandOrControl+Shift+F12'
+const wayland =
+  process.platform === 'linux' &&
+  (process.env.XDG_SESSION_TYPE === 'wayland' || !!process.env.WAYLAND_DISPLAY)
+function nativeInput() {
+  if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(true)) {
+    throw Error('请在系统设置 → 隐私与安全性 → 辅助功能中允许 MouseWing，随后重试')
+  }
+  if (wayland && process.env.DISPLAY)
+    throw Error('当前为混合 Wayland 会话，无法保证只发送一次输入。请在 X11 会话中控制。')
+  try {
+    const target = nativeTarget(process.platform, process.arch)
+    const { Enigo } = app.isPackaged
+      ? require(path.join(process.resourcesPath, 'enigo.' + target + '.node'))
+      : require('@touchifyapp/enigo-' + target)
+    return Enigo.create()
+  } catch {
+    throw Error(
+      process.platform === 'linux'
+        ? '输入接口不可用，请检查图形会话和 libxkbcommon，建议使用 X11'
+        : '无法初始化原生输入，请检查程序和系统权限',
+    )
+  }
+}
+
+// This object is bound to one trusted window. No driver is created at app startup.
+function desktop(win, { fixture = null } = {}) {
+  let selected,
+    driver,
+    timer,
+    emergency = false,
+    generation = 0,
+    transferring = false,
+    executing = false
+  const session = win.webContents.session
+  const displays = () => (fixture ? [fixture.display] : screen.getAllDisplays())
+  const resolve = (id) => displays().find((d) => String(d.id) === id)
+  const active = () => !win.isDestroyed() && (!!fixture || (win.isVisible() && !win.isMinimized()))
+  const focused = () => !!fixture || win.isFocused()
+  function end(notify = true) {
+    generation++
+    selected = driver = undefined
+    clearTimeout(timer)
+    if (emergency) globalShortcut.unregister(panicKey)
+    emergency = false
+    if (notify && !win.isDestroyed()) win.webContents.send('desktop-ended')
+  }
+  function timeout() {
+    clearTimeout(timer)
+    timer = setTimeout(() => end(), 180000)
+  }
+  function watch() {
+    if (!emergency && !fixture) {
+      try {
+        emergency = globalShortcut.register(panicKey, () => end())
+      } catch {
+        emergency = false
+      }
+    }
+  }
+
+  const canCapture = (wc, permission) =>
+    permission === 'display-capture' && wc === win.webContents && !!selected && active()
+  session.setPermissionCheckHandler(canCapture)
+  session.setPermissionRequestHandler((wc, permission, reply) => reply(canCapture(wc, permission)))
+  session.setDisplayMediaRequestHandler(async (request, grant) => {
+    if (
+      !active() ||
+      !focused() ||
+      !request.userGesture ||
+      request.audioRequested ||
+      !request.videoRequested ||
+      request.frame !== win.webContents.mainFrame ||
+      !selected
+    )
+      return grant({})
+    if (fixture) return grant({ video: fixture.source.webContents.mainFrame })
+    const epoch = generation
+    let source
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      })
+      source = wayland ? sources[0] : sources.find((s) => s.display_id === selected)
+      if (!source && sources.length === 1 && displays().length === 1) source = sources[0]
+    } catch {
+      /* A cancelled system picker must not fall back to another screen. */
+    }
+    if (epoch !== generation || !source || !active()) return grant({})
+    grant({ video: source })
+  })
+  win.on('hide', () => {
+    if (!transferring && !executing) end()
+  })
+  for (const event of ['minimize', 'closed']) win.on(event, () => end())
+  if (!fixture) {
+    for (const event of ['display-added', 'display-removed']) screen.on(event, () => end())
+    screen.on('display-metrics-changed', (_event, display, changed) => {
+      if (
+        String(display.id) === selected &&
+        changed.some((k) => ['bounds', 'scaleFactor', 'rotation'].includes(k))
+      )
+        end()
+    })
+  }
+  win.webContents.on('did-start-navigation', () => end(false))
+  win.webContents.on('render-process-gone', () => end(false))
+  app.on('before-quit', () => end(false))
+  const { powerMonitor } = require('electron')
+  for (const event of ['suspend', 'lock-screen']) powerMonitor.on(event, () => end())
+
+  async function handle(action, value) {
+    if (action === 'desktop:end') {
+      end(false)
+      return
+    }
+    if (action === 'desktop:list') {
+      const primary = screen.getPrimaryDisplay()
+      return {
+        wayland,
+        displays: displays().map((d) => ({
+          id: String(d.id),
+          name: d.label || '显示器 ' + (displays().findIndex((x) => x.id === d.id) + 1),
+          primary: d.id === primary.id,
+          width: d.bounds.width,
+          height: d.bounds.height,
+        })),
+      }
+    }
+    if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
+    if (action === 'desktop:select') {
+      if (!resolve(value)) throw Error('屏幕已断开')
+      end(false)
+      selected = value
+      watch()
+      return { emergency }
+    }
+    if (action === 'desktop:disable') {
+      driver = undefined
+      clearTimeout(timer)
+      return
+    }
+    if (!selected || !resolve(selected)) throw Error('请重新选择屏幕')
+    if (action === 'desktop:enable') {
+      driver = fixture ? fixture.driver : nativeInput()
+      timeout()
+      return true
+    }
+    if (action !== 'desktop:input' || !driver) throw Error('请先启用控制')
+    const command = parseAction(value)
+    const display = resolve(selected)
+    let point
+    if ('x' in command) {
+      if (!fixture && process.platform === 'win32' && display.id !== screen.getPrimaryDisplay().id)
+        throw Error('当前 Windows 驱动仅支持在主屏定位，请切换至主屏')
+      if (!fixture && wayland && command.kind !== 'move')
+        throw Error('当前 Wayland 无法读回指针位置，已停止定位点击')
+      if (!fixture && wayland && (displays().length !== 1 || display.scaleFactor !== 1))
+        throw Error('Wayland 多屏或缩放坐标不可验证，请使用单屏 100% 缩放或 X11')
+      point = targetPoint(
+        command,
+        display.bounds,
+        (p) =>
+          fixture || process.platform === 'darwin' || wayland ? p : screen.dipToScreenPoint(p),
+        fixture ? null : win.getBounds(),
+      )
+    }
+    timeout()
+    const input = driver
+    // Keyboard actions go to the previously active application. Never type into the bar.
+    const handoff = ['key', 'type'].includes(command.kind)
+    if (handoff && !fixture) {
+      const epoch = generation
+      transferring = true
+      try {
+        const blurred = new Promise((resolve) => {
+          const done = (ok = true) => {
+            clearTimeout(deadline)
+            win.off('blur', done)
+            resolve(ok)
+          }
+          const deadline = setTimeout(() => done(false), 200)
+          win.once('blur', done)
+        })
+        win.hide()
+        if (process.platform === 'darwin') app.hide()
+        if (
+          !(await blurred) ||
+          epoch !== generation ||
+          win.isDestroyed() ||
+          win.isFocused() ||
+          win.isVisible()
+        )
+          throw Error('焦点未转移，操作已取消')
+      } catch (error) {
+        end()
+        if (!win.isDestroyed() && epoch + 1 === generation) {
+          if (process.platform === 'darwin') app.show()
+          win.show()
+        }
+        throw error
+      } finally {
+        transferring = false
+      }
+    }
+    const started = performance.now()
+    executing = true
+    try {
+      await perform(
+        input,
+        command,
+        point,
+        () =>
+          driver === input &&
+          !win.isDestroyed() &&
+          (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused()),
+      )
+      if (handoff) end()
+      return { ms: performance.now() - started, handoff }
+    } catch {
+      driver = undefined
+      if (handoff) {
+        end()
+        if (process.platform === 'darwin') app.show()
+        win.show()
+      }
+      throw Error('原生输入失败或鼠标位置已变化，控制已停用')
+    } finally {
+      executing = false
+      if (!handoff && !active()) end()
+    }
+  }
+  return { handle, end }
+}
+module.exports = { desktop }

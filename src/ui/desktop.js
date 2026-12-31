@@ -1,0 +1,286 @@
+// The desktop panel has its own ephemeral draft. It never invokes run or chat.
+let live
+function closeDesktop() {
+  const d = live
+  if (!d) return
+  live = null
+  d.stop?.()
+  input.placeholder = d.placeholder
+  input.value = d.draft
+  wing.call('desktop:end')
+}
+wing.desktopEnded(() => {
+  if (live) display()
+})
+
+async function desktopSubmit(command) {
+  const d = live
+  if (!d || d.sending || !d.status) return
+  const text = command || input.value.trimStart()
+  if (!d.enabled) {
+    d.warn('请先启用控制。指令不会保存到历史。')
+    return
+  }
+  if (!text) {
+    d.warn('例如 /move 320 180、/key ctrl+c 或 /type 你好')
+    return
+  }
+  d.sending = true
+  const result = await wing.call('desktop:input', text)
+  d.sending = false
+  if (d !== live) return
+  if (result.error) {
+    if (result.error.includes('控制已停用')) d.setEnabled(false)
+    return d.warn(result.error)
+  }
+  if (!command && text === input.value.trimStart()) input.value = ''
+  if (result.data.handoff) {
+    display()
+    return
+  }
+  d.announce('已执行 · 原生调用 ' + result.data.ms.toFixed(1) + ' ms')
+}
+
+async function desktopView(prefill = '') {
+  display('desktop')
+  const d = (live = { placeholder: input.placeholder, draft: input.value, enabled: false })
+  input.placeholder = '控制指令  /move 320 180  ·  /key tab  ·  /type 你好'
+  input.value = prefill
+  input.focus()
+  const reply = await wing.call('desktop:list')
+  if (live !== d) return
+  if (reply.error || !reply.data.displays.length)
+    return answer('屏幕不可用', reply.error || '未发现显示器', true)
+  const { displays, wayland } = reply.data
+  const picker = el('select')
+  picker.setAttribute('aria-label', '显示器')
+  for (const item of displays)
+    picker.add(
+      new Option(
+        item.name + ' · ' + item.width + ' × ' + item.height,
+        item.id,
+        false,
+        item.primary,
+      ),
+    )
+  const selected = () => displays.find((item) => item.id === picker.value)
+  const share = button('开始感知', start, null, 'soft')
+  const enable = button('启用控制', async () => {
+    enable.disabled = true
+    const on = !d.enabled
+    const response = await wing.call(on ? 'desktop:enable' : 'desktop:disable')
+    if (live !== d) return
+    enable.disabled = false
+    if (response.error) return d.warn(response.error)
+    d.setEnabled(on)
+    d.announce(
+      on ? '控制已启用 · 点击画面选点，键盘指令会隐藏面板并发送到前台应用' : '仅预览 · 未启用控制',
+    )
+    input.focus()
+  })
+  heading('屏幕', picker, share, enable)
+  const layout = el('div', 'desktop-layout')
+  const stage = el('div', 'desktop-stage')
+  const video = el('video')
+  video.muted = true
+  video.autoplay = true
+  video.playsInline = true
+  const overlay = el('canvas')
+  overlay.width = 768
+  overlay.height = 432
+  const viewport = el('div', 'desktop-viewport')
+  const marker = el('div', 'aim')
+  marker.hidden = true
+  viewport.append(video, overlay, marker)
+  viewport.hidden = true
+  const intro = el('div', 'desktop-intro')
+  icon(intro, 'desktop', '本地预览')
+  intro.append(
+    el('strong', '', '实时感知'),
+    el('span', '', '画面仅在本机分析，不录音、不存盘、不发送给模型'),
+  )
+  stage.append(intro, viewport)
+  const tools = el('div', 'desktop-tools')
+  const coords = el('strong', '', '选择目标点')
+  const mode = el('span', 'muted', '点击预览选点')
+  tools.append(coords, mode)
+  let target = null
+  const actions = []
+  for (const [label, cmd] of [
+    ['移动', 'move'],
+    ['单击', 'click'],
+    ['右键', 'right'],
+    ['上滚', 'scroll -3'],
+    ['下滚', 'scroll 3'],
+  ]) {
+    const b = button(label, () => {
+      if (target) desktopSubmit('/' + cmd + ' ' + target.x + ' ' + target.y)
+    })
+    actions.push(b)
+    tools.append(b)
+  }
+  function refresh() {
+    for (const b of actions) b.disabled = !d.enabled || !target
+    enable.classList.toggle('armed', d.enabled)
+    enable.textContent = d.enabled ? '停用控制' : '启用控制'
+    coords.textContent = target ? 'X ' + target.x + '   Y ' + target.y : '选择目标点'
+    mode.textContent = target ? '屏幕逻辑坐标' : '点击预览选点'
+  }
+  d.setEnabled = (on) => {
+    d.enabled = on
+    refresh()
+  }
+  refresh()
+  layout.append(stage, tools)
+  const metrics = el('div', 'desktop-metrics')
+  const stats = el('span', '', '未采集')
+  const escape = el('span', '', 'Esc 停止')
+  metrics.append(stats, escape)
+  d.status = el('div', 'desktop-status')
+  d.status.setAttribute('role', 'status')
+  d.warn = (msg) => {
+    d.status.classList.add('danger')
+    d.status.textContent = msg
+  }
+  d.announce = (msg) => {
+    d.status.classList.remove('danger')
+    d.status.textContent = msg
+  }
+  panel.append(layout, metrics, d.status)
+  d.announce(
+    wayland
+      ? 'Wayland · 在系统选择器中选择同一块完整屏幕'
+      : '预览与控制可独立启用 · 收起面板即停止',
+  )
+  let stream,
+    unwatch,
+    revision = 0
+  function stop() {
+    revision++
+    unwatch?.()
+    unwatch = null
+    stream?.getTracks().forEach((t) => t.stop())
+    stream = null
+    video.srcObject = null
+    marker.hidden = viewport.hidden = true
+    intro.hidden = false
+    target = null
+    share.textContent = '开始感知'
+    share.classList.remove('armed')
+    stats.textContent = '未采集'
+    picker.disabled = false
+    refresh()
+  }
+  d.stop = stop
+  async function select() {
+    stop()
+    d.setEnabled(false)
+    share.disabled = enable.disabled = picker.disabled = true
+    const result = await wing.call('desktop:select', picker.value)
+    if (live !== d) return
+    if (result.error) return d.warn(result.error)
+    share.disabled = enable.disabled = picker.disabled = false
+    escape.textContent =
+      (result.data.emergency ? (data.mac ? '⌘' : 'Ctrl') + ' + Shift + F12 全局停止 · ' : '') +
+      'Esc 收起'
+  }
+  picker.onchange = select
+  async function start() {
+    if (stream) {
+      stop()
+      return
+    }
+    share.disabled = picker.disabled = true
+    share.textContent = '正在连接…'
+    const epoch = ++revision
+    try {
+      const media = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: 60, max: 60 },
+          width: { ideal: 1600 },
+          height: { ideal: 900 },
+        },
+        audio: false,
+      })
+      if (live !== d || revision !== epoch) {
+        media.getTracks().forEach((t) => t.stop())
+        return
+      }
+      stream = media
+      video.srcObject = media
+      media.getVideoTracks()[0].onended = () => {
+        if (live === d && revision === epoch) display()
+      }
+      await video.play()
+      if (live !== d || revision !== epoch) return
+      viewport.hidden = false
+      intro.hidden = true
+      share.textContent = '停止感知'
+      share.classList.add('armed')
+      stats.textContent = '实时 · ' + video.videoWidth + ' × ' + video.videoHeight
+      unwatch = observeVideo(video, overlay, ({ fps, change, ms, failed }) => {
+        if (failed) {
+          stats.textContent = '仅预览 · 像素分析不可用'
+          return
+        }
+        stats.textContent =
+          '实时 · ' +
+          fps +
+          ' FPS · 变化 ' +
+          change.toFixed(1) +
+          '% · 分析峰值 ' +
+          ms.toFixed(1) +
+          ' ms'
+      })
+      d.announce('绿色框标示变化区域 · 点击预览仅选点，不自动执行')
+    } catch {
+      if (live !== d || revision !== epoch) return
+      stop()
+      d.warn(
+        data.mac
+          ? '未获得屏幕。请检查系统设置 → 隐私与安全性 → 屏幕录制，授权后重启应用。'
+          : '屏幕共享已取消或系统不支持此来源，请重新选择。',
+      )
+    } finally {
+      share.disabled = false
+    }
+  }
+  function pick(p) {
+    const bounds = selected()
+    target = p
+    marker.hidden = false
+    marker.style.left = ((p.x + 0.5) / bounds.width) * 100 + '%'
+    marker.style.top = ((p.y + 0.5) / bounds.height) * 100 + '%'
+    refresh()
+    d.announce(d.enabled ? '方向键微调目标点 · 按住 Shift 每次移动 10 像素' : '已选点 · 请启用控制')
+  }
+  viewport.tabIndex = 0
+  viewport.setAttribute('aria-label', '预览选点，方向键微调')
+  viewport.onkeydown = (e) => {
+    const bounds = selected()
+    const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[
+      e.key
+    ]
+    if (!target || !delta) return
+    e.preventDefault()
+    const step = e.shiftKey ? 10 : 1
+    pick({
+      x: Math.max(0, Math.min(bounds.width - 1, target.x + delta[0] * step)),
+      y: Math.max(0, Math.min(bounds.height - 1, target.y + delta[1] * step)),
+    })
+  }
+  viewport.onclick = (e) => {
+    const bounds = selected()
+    if (
+      Math.abs(video.videoWidth / video.videoHeight / (bounds.width / bounds.height) - 1) > 0.025
+    ) {
+      d.warn('画面与显示器比例不一致，无法选点。请选择整块显示器。')
+      return
+    }
+    const p = mapPoint(video.getBoundingClientRect(), e.clientX, e.clientY, bounds)
+    if (!p) return
+    viewport.focus()
+    pick(p)
+  }
+  await select()
+}

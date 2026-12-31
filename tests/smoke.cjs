@@ -4,8 +4,11 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { setTimeout: sleep } = require('node:timers/promises')
 
-module.exports = async (win) => {
-  const js = (code) => win.webContents.executeJavaScript(code)
+module.exports = async (win, fixture) => {
+  const js = (code, gesture = false) =>
+    win.webContents.executeJavaScript(code, gesture).catch((cause) => {
+      throw Error('Smoke failed at ' + code.slice(0, 100), { cause })
+    })
   const waitFor = async (condition) => {
     for (let i = 0; i < 120; i++) {
       if (await js(condition)) return
@@ -58,6 +61,57 @@ module.exports = async (win) => {
   await js('display()')
   await waitFor('window.innerHeight === 84')
   await capture('dark')
+
+  await fixture.ready
+  await click('[data-tab=desktop]')
+  await waitFor('live && live.status && !document.querySelector(".head select").disabled')
+  await js("desktopSubmit('/click 42 54')")
+  assert.equal(fixture.events.length, 0)
+  await js("document.querySelector('.head .soft').click()", true)
+  await waitFor("live && document.querySelector('video').videoWidth > 0")
+  await waitFor("document.querySelector('.desktop-metrics').textContent.includes('FPS')")
+  await sleep(1400)
+  console.log(
+    'Synthetic screen:',
+    await js("document.querySelector('.desktop-metrics').textContent"),
+  )
+  await js(`(()=>{
+    const v=document.querySelector('video').getBoundingClientRect()
+    document.querySelector('.desktop-viewport').dispatchEvent(new MouseEvent('click',{clientX:v.left+v.width*.5,clientY:v.top+v.height*.5}))
+  })()`)
+  await js(
+    "document.querySelector('.desktop-viewport').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))",
+  )
+  await click('.head button:not(.soft)')
+  await waitFor('live.enabled')
+  await sleep(250)
+  await capture('desktop')
+  await click('.desktop-tools button:nth-of-type(2)')
+  await waitFor('!live.sending')
+  assert.equal(fixture.events[1][0], 'mouseClick')
+  assert.ok(Math.abs(fixture.events[0][1] - 400) <= 3)
+  assert.ok(Math.abs(fixture.events[0][2] - 225) <= 3)
+  const roundtrips = await js(`(async()=>{
+    const t=[]
+    for(let i=0;i<55;i++){
+      const start=performance.now()
+      await desktopSubmit('/move 10 20')
+      if(i>=5)t.push(performance.now()-start)
+    }
+    return t.sort((a,b)=>a-b)
+  })()`)
+  assert.equal(fixture.events.filter((e) => e[0] === 'move').length, 56)
+  console.log('Mock control IPC ms p50', roundtrips[24], 'p95', roundtrips[47])
+  await js("desktopSubmit('/scroll -3 123 134')")
+  assert.deepEqual(fixture.events.at(-1), ['scrollVertical', -3])
+  await js(
+    "window.fixtureTrack=document.querySelector('video').srcObject.getVideoTracks()[0];desktopSubmit('/type Hello')",
+  )
+  await waitFor("!live && window.fixtureTrack.readyState==='ended'")
+  assert.deepEqual(fixture.events.at(-1), ['typeText', 'Hello'])
+  assert.ok(!JSON.stringify(await js('data.sessions')).includes('Hello'))
+  assert.ok(await js("(async()=>!!(await wing.call('desktop:input','/click 100 200')).error)()"))
+  fixture.source.destroy()
   const latency = await js(`(async () => {
     const samples = []
     for (let i = 0; i < 55; i++) {

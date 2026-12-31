@@ -83,11 +83,18 @@ class Store {
   change(action, value) {
     this.save((state) => change(state, action, value))
   }
-  append(input, output, kind) {
+  append(input, output, kind, context) {
     if (!this.data.settings.record) return
     this.save((state) => {
       const s = state.sessions.find((s) => s.id === state.active)
-      s.entries.unshift({ id: randomUUID(), input, output, kind, at: Date.now() })
+      s.entries.unshift({
+        id: randomUUID(),
+        input,
+        output,
+        kind,
+        ...(context ? { context } : {}),
+        at: Date.now(),
+      })
       s.entries.length = Math.min(s.entries.length, 200)
     })
   }

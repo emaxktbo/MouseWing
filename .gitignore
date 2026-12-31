@@ -27,3 +27,6 @@ credentials.*
 service-account*.json
 sessions.json
 sessions.json.tmp
+
+model-provider.json
+model-provider.json.tmp

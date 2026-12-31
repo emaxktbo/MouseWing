@@ -53,6 +53,7 @@ new ResizeObserver(() =>
 
 function display(next = '') {
   if (page === 'desktop') closeDesktop()
+  if (page === 'provider' && $('#provider-key')) $('#provider-key').value = ''
   page = next
   panel.replaceChildren()
   panel.hidden = !next
@@ -313,56 +314,30 @@ function settingsView() {
   )
   choice('窗口置顶', 'top')
   choice('保存历史记录', 'record', null, '仅保存在本机，每个会话保留最近 200 条')
-  const model = el('div', 'choice')
-  model.append(
-    el('span', '', '模型 · /ask'),
+  const row = el('div', 'choice')
+  const name = el('span', '', '模型服务')
+  const info = data.provider
+  name.append(
     el(
-      'span',
-      'muted',
-      data.model
-        ? data.model + ' · ' + data.host
-        : '未配置 · 使用 MOUSEWING_CHAT_URL 和 MOUSEWING_MODEL',
+      'small',
+      '',
+      info.warning ||
+        (info.url
+          ? (info.model || info.text) + ' · ' + new URL(info.url).host
+          : '配置 API 地址、Key 和模型，测试连接及延迟'),
     ),
   )
-  const visual = el('div', 'choice')
-  visual.append(
-    el('span', '', '视觉 · /do'),
-    el(
-      'span',
-      'muted',
-      data.vision
-        ? data.vision.model + ' · ' + data.vision.host
-        : '未配置 · 使用 MOUSEWING_CHAT_URL 和 MOUSEWING_VISION_MODEL',
-    ),
+  row.append(
+    name,
+    button('API 设置', () => providerView(), null, 'soft configure'),
   )
-  if (data.vision) {
-    const detail = visual.lastChild
-    const test = button(
-      '发送测试图',
-      async () => {
-        if (busy) return
-        working(true)
-        test.disabled = true
-        detail.textContent = '正在测试定位 · Esc 停止'
-        const result = await wing.call('probe')
-        test.disabled = false
-        working(false)
-        detail.textContent =
-          data.vision.host +
-          ' · ' +
-          (result.error ||
-            (result.data.hit ? '定位正确' : '未命中目标') +
-              ' · ' +
-              Math.round(result.data.ms) +
-              ' ms')
-      },
-      null,
-      'soft probe',
-    )
-    test.title = '仅发送合成图形，测试定位与延迟，不采集屏幕或执行动作'
-    visual.append(test)
-  }
-  panel.append(model, visual)
+  panel.append(row)
+  const timing = el('div', 'choice')
+  timing.append(
+    el('span', '', '最近操作'),
+    el('span', 'muted', lastTiming || '执行桌面指令后显示耗时'),
+  )
+  panel.append(timing)
   const foot = el('div', 'footer')
   foot.append(
     button(
@@ -467,6 +442,9 @@ document.onkeydown = (e) => {
     action()
   }
 }
+wing.clearForm(() => {
+  if (page === 'provider') display()
+})
 wing.focus(() => {
   if (!busy) input.focus()
 })

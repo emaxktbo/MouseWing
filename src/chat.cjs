@@ -23,7 +23,28 @@ async function chat(options, prompt, entries, cancel, onText) {
       { role: 'assistant', content: e.output },
     ])
   messages.push({ role: 'user', content: prompt })
-  return complete(options, messages, cancel, onText)
+  // A misconfigured gateway might echo request headers. Never render or
+  // persist the credential, even if a stream splits it across deltas.
+  let partial = ''
+  const credential = options.key
+  function deliver(delta) {
+    if (!credential || credential.length < 8) return onText(delta)
+    const combined = partial + delta
+    if (combined.includes(credential)) throw Error('已拦截含有凭据的回复')
+    let prefix = Math.min(combined.length, credential.length - 1)
+    while (prefix && !combined.endsWith(credential.slice(0, prefix))) prefix--
+    partial = combined.slice(combined.length - prefix)
+    if (prefix < combined.length) onText(combined.slice(0, combined.length - prefix))
+  }
+  try {
+    const result = await complete(options, messages, cancel, deliver)
+    if (partial) onText(partial)
+    return result
+  } catch (error) {
+    if (error.name === 'AbortError' || /^模型请求失败 · HTTP \d{3}$/.test(error.message))
+      throw error
+    throw Error(error.name === 'TimeoutError' ? '问答超时' : '模型回复异常，请检查服务和模型 ID')
+  }
 }
 
 async function complete(options, messages, cancel, onText, vision = false) {

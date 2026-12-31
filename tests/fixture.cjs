@@ -33,13 +33,28 @@ module.exports = (BrowserWindow) => {
   const server = require('node:http').createServer(async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += chunk
-    const { messages } = JSON.parse(raw)
+    const { messages, model } = JSON.parse(raw)
+    if (!req.headers.authorization?.startsWith('Bearer ') || req.url !== '/v1/chat/completions') {
+      res.writeHead(401)
+      return res.end()
+    }
+    if (model === 'Slow') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('data: ')
+      return
+    }
+    if (model === 'Text') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+    }
     const [text, image] = messages[1].content
     const { goal, executed } = JSON.parse(text.text)
     const bytes = Buffer.from(image.image_url.url.split(',')[1], 'base64')
     const { width, height } = require('electron').nativeImage.createFromBuffer(bytes).getSize()
-    frames.push({ width, height, goal, executed })
-    const decision = executed.length ? { action: 'done' } : { action: 'click', x: 155, y: 250 }
+    frames.push({ width, height, goal, executed, model })
+    const decision = executed.length
+      ? { action: 'done' }
+      : { action: goal.startsWith('把鼠标') ? 'move' : 'click', x: 155, y: 250 }
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(decision) } }] }))
   })

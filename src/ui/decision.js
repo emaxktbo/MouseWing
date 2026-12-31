@@ -104,6 +104,7 @@ function decisionPanel(d, video, selected, showPoint) {
   }
   function begin(state) {
     reset()
+    state.ready = performance.now()
     task = state
     row.hidden = false
     label.textContent = '第 ' + state.step + ' 步 · ' + state.host
@@ -121,6 +122,7 @@ function decisionPanel(d, video, selected, showPoint) {
     accept.hidden = true
     clearTimeout(expiry)
     const started = performance.now()
+    state.timing.wait = (state.timing.wait || 0) + started - state.ready
     d.announce('正在分析当前画面…')
     try {
       const mask = await wing.call('desktop:mask')
@@ -139,6 +141,7 @@ function decisionPanel(d, video, selected, showPoint) {
           choice.state === 'done' ? '模型判断目标已完成，请核对画面' : '无法确定下一步，已停止',
         )
       }
+      state.timing.model = (state.timing.model || 0) + choice.ms
       const c = choice.command
       if (!frame.check(c)) return fail('画面已变化，请重新提交')
       if ('x' in c) showPoint(c, frame.zoom(c))
@@ -163,6 +166,7 @@ function decisionPanel(d, video, selected, showPoint) {
       accept.textContent = '确认' + name
       // Move focus away from the send button before changing its meaning.
       accept.blur()
+      state.ready = performance.now()
       accept.onclick = (event) => {
         if (event.detail < 2) approve(state, frame, c)
       }
@@ -185,9 +189,11 @@ function decisionPanel(d, video, selected, showPoint) {
     } catch {
       return fail('实时画面不可用，已取消执行')
     }
+    state.timing.wait += performance.now() - state.ready
     reset()
     d.sending = true
     const result = await wing.call('desktop:approve', state.id)
+    const duration = result.data ? recordTiming(state.timing, result.data) : ''
     d.sending = false
     if (live !== d) return
     if (result.error) {
@@ -196,11 +202,11 @@ function decisionPanel(d, video, selected, showPoint) {
     }
     if (result.data.handoff) return display()
     if (result.data.next && d.enabled && input.value === state.goal) {
-      begin({ ...result.data.next, goal: state.goal })
-      d.announce('已执行 · 如需继续，请检查画面再发送下一帧')
+      begin({ ...result.data.next, goal: state.goal, timing: state.timing })
+      d.announce('已执行 · ' + duration)
     } else {
       if (input.value === state.goal) input.value = ''
-      d.announce('已执行 · 本轮结束')
+      d.announce('本轮结束 · ' + duration)
     }
   }
   return { row, begin, cancel }

@@ -1,6 +1,6 @@
 const path = require('node:path')
 const { app, desktopCapturer, globalShortcut, screen, systemPreferences } = require('electron')
-const { parseAction, targetPoint, perform, nativeTarget } = require('./control.cjs')
+const { parseAction, targetPoint, perform, nativeTarget, moveVerified } = require('./control.cjs')
 
 const { intent } = require('./intent.cjs')
 const { planner } = require('./vision.cjs')
@@ -32,7 +32,7 @@ function nativeInput() {
 
 // This object is bound to one trusted window. No driver is created at app startup.
 function desktop(win, { fixture = null, vision = null } = {}) {
-  const plan = planner(vision)
+  let plan = planner(vision)
   let selected,
     driver,
     timer,
@@ -261,6 +261,49 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       if (!handoff && !active()) end()
     }
   }
-  return { handle, end }
+  // Settings benchmark is restricted to a single verified movement inside
+  // this window. Never dispatch a model-provided click or enable control.
+  function prepareMove(signal) {
+    if (!fixture && wayland) throw Error('Wayland 无法读回指针，请在 X11 下测速')
+    const epoch = generation
+    const valid = () =>
+      !signal.aborted && active() && focused() && epoch === generation && !selected
+    if (!valid()) throw Error('请先返回设置页')
+    const input = fixture ? fixture.driver : nativeInput()
+    const bounds = win.getContentBounds()
+    const point = {
+      x: bounds.x + Math.floor(bounds.width / 2),
+      y: bounds.y + Math.floor(bounds.height / 2),
+    }
+    if (
+      !fixture &&
+      process.platform === 'win32' &&
+      screen.getDisplayNearestPoint(point).id !== screen.getPrimaryDisplay().id
+    )
+      throw Error('请将面板移到主屏后再测速')
+    const target = fixture || process.platform === 'darwin' ? point : screen.dipToScreenPoint(point)
+    const [x, y] = input.getMousePosition()
+    if (Math.abs(x - target.x) <= 1 && Math.abs(y - target.y) <= 1)
+      throw Error('指针已在目标处，请先移开')
+    return async () => {
+      if (!valid()) throw Error('测速已取消')
+      const [a, b] = input.getMousePosition()
+      const next = win.getContentBounds()
+      if (a !== x || b !== y || Object.keys(bounds).some((k) => bounds[k] !== next[k]))
+        throw Error('鼠标或窗口已移动，请保持不动并重试')
+      const start = performance.now()
+      await moveVerified(input, target, valid)
+      return performance.now() - start
+    }
+  }
+  return {
+    handle,
+    end,
+    prepareMove,
+    setVision(options) {
+      end(false)
+      plan = planner(options)
+    },
+  }
 }
 module.exports = { desktop }

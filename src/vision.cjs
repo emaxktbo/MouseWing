@@ -150,19 +150,19 @@ function planner(options) {
   return { cancel, prepare, decide, take }
 }
 // Test provider latency and coordinate convention without capturing or acting.
-async function probe(options, nativeImage, signal) {
+async function probe(options, nativeImage, signal, movement = false) {
   const bounds = { width: 800, height: 450 }
   const bitmap = Buffer.alloc(bounds.width * bounds.height * 4, Buffer.from([55, 37, 17, 255]))
   for (let y = 80; y < 145; y++)
     bitmap.fill(Buffer.from([55, 222, 35, 255]), (800 * y + 68) * 4, (800 * y + 180) * 4)
   const jpeg = nativeImage.createFromBitmap(bitmap, bounds).toJPEG(80)
   const test = planner(options)
-  const { id } = test.prepare('点击绿色矩形的中心')
+  const { id } = test.prepare(movement ? '把鼠标移到绿色矩形的中心' : '点击绿色矩形的中心')
   signal.addEventListener('abort', test.cancel, { once: true })
   try {
     const { command, ms } = await test.decide({ id, jpeg }, bounds)
     const hit =
-      command?.kind === 'click' &&
+      command?.kind === (movement ? 'move' : 'click') &&
       command.x >= 68 &&
       command.x < 180 &&
       command.y >= 80 &&

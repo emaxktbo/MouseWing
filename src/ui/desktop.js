@@ -25,10 +25,12 @@ async function desktopSubmit(command) {
     d.warn('试试「鼠标移到屏幕中央」「全选」或「输入 你好」')
     return
   }
+  const timing = { start: performance.now() }
   d.decision.cancel()
   const initial = input.value
   d.sending = true
   const result = await wing.call('desktop:input', text)
+  const duration = result.data?.ms != null ? recordTiming(timing, result.data) : ''
   d.sending = false
   if (d !== live) return
   if (result.error) {
@@ -41,14 +43,14 @@ async function desktopSubmit(command) {
       wing.call('desktop:cancel')
       return d.warn('请先点「开始感知」，核对屏幕后再提交视觉指令')
     }
-    return d.decision.begin({ ...result.data, goal: initial })
+    return d.decision.begin({ ...result.data, goal: initial, timing })
   }
   if (!command && text === input.value.trimStart()) input.value = ''
   if (result.data.handoff) {
     display()
     return
   }
-  d.announce('已执行 · 原生调用 ' + result.data.ms.toFixed(1) + ' ms')
+  d.announce('已执行 · ' + duration)
 }
 
 async function desktopView(prefill = '') {

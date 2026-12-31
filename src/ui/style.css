@@ -449,3 +449,71 @@ input[type='checkbox'] {
   border-radius: 10px;
   border: 1px solid var(--line);
 }
+.provider {
+  display: grid;
+  gap: 9px 12px;
+  grid-template-columns: 1fr 1fr;
+}
+.provider-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  font-size: 13px;
+}
+.provider-field span {
+  width: 67px;
+}
+.provider-field:nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+.provider-field input {
+  font-size: 13px;
+  height: 35px;
+}
+.provider-options,
+.provider-actions,
+.provider-options label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.provider-options {
+  font-size: 13px;
+  gap: 22px;
+  margin: 6px 0;
+  min-height: 34px;
+}
+.provider-options button,
+.primary-save {
+  margin-left: auto;
+}
+.provider-actions {
+  margin: 12px 0 9px;
+  font-size: 13px;
+}
+.primary-save {
+  background: var(--brand);
+  color: white;
+}
+.primary-save:hover {
+  background: var(--brand);
+  filter: brightness(1.1);
+}
+.provider-status {
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--hover);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 520px) {
+  .provider {
+    grid-template-columns: 1fr;
+  }
+  .provider-actions,
+  .provider-options {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}

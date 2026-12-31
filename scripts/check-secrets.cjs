@@ -11,7 +11,7 @@ const git = (...args) =>
   })
 
 const sensitivePath =
-  /(^|\/)(?:secrets\/|\.env(?:\..*)?$|\.(?:npmrc|netrc|pypirc)$|id_(?:rsa|ed25519|ecdsa)$|(?:credentials|secrets)\.[^/]+$|service-account[^/]*\.json$|sessions\.json(?:\.tmp)?$)|\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision)$/i
+  /(^|\/)(?:secrets\/|\.env(?:\..*)?$|\.(?:npmrc|netrc|pypirc)$|id_(?:rsa|ed25519|ecdsa)$|(?:credentials|secrets)\.[^/]+$|service-account[^/]*\.json$|(?:sessions|model-provider)\.json(?:\.tmp)?$)|\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision)$/i
 const patterns = [
   /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
   /\b(?:sk-[a-zA-Z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|xox[baprs]-[\w-]{12,}|npm_[a-zA-Z0-9]{20,})/,

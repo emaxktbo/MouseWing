@@ -104,6 +104,14 @@ async function perform(driver, action, point, valid = () => true) {
     return
   }
   if (action.kind === 'move') return driver.mouseMove(point.x, point.y)
+  await moveVerified(driver, point, valid)
+  if (!valid()) throw Error('已停止')
+  if (action.kind === 'scroll') return driver.scrollVertical(action.steps)
+  driver.mouseClick(action.kind === 'right' ? 'right' : 'left')
+}
+
+async function moveVerified(driver, point, valid) {
+  if (!valid()) throw Error('已停止')
   const [beforeX, beforeY] = driver.getMousePosition()
   driver.mouseMove(point.x, point.y)
   // macOS posts the move asynchronously. Only wait if the old point is still
@@ -117,11 +125,9 @@ async function perform(driver, action, point, valid = () => true) {
       throw Error('目标位置无法确认')
     await new Promise((resolve) => setTimeout(resolve, 1))
   }
-  if (action.kind === 'scroll') return driver.scrollVertical(action.steps)
-  driver.mouseClick(action.kind === 'right' ? 'right' : 'left')
 }
 
 function nativeTarget(platform, arch) {
   return platform + '-' + arch + { win32: '-msvc', linux: '-gnu', darwin: '' }[platform]
 }
-module.exports = { parseAction, targetPoint, perform, nativeTarget }
+module.exports = { parseAction, targetPoint, perform, nativeTarget, moveVerified }

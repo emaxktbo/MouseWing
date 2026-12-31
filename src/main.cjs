@@ -4,6 +4,7 @@ const {
   Menu,
   Tray,
   nativeImage,
+  safeStorage,
   globalShortcut,
   ipcMain,
   screen,
@@ -16,7 +17,8 @@ const os = require('node:os')
 const { pathToFileURL } = require('node:url')
 const { Store } = require('./store.cjs')
 const { local } = require('./commands.cjs')
-const { config, chat } = require('./chat.cjs')
+const { providers } = require('./provider.cjs')
+const { chat } = require('./chat.cjs')
 
 const smoke = !app.isPackaged && process.argv.includes('--smoke')
 const page = path.join(__dirname, 'ui', 'index.html')
@@ -27,9 +29,7 @@ let win,
   pending,
   registered = false,
   quitting = false
-let model = null,
-  vision = null,
-  desktopControl
+let provider, desktopControl
 app.setName('MouseWing')
 if (smoke) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'mousewing-test-')))
 app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
@@ -70,9 +70,7 @@ function snapshot() {
   return {
     ...store.data,
     registered,
-    model: model?.model,
-    host: model?.url.host,
-    vision: vision && { host: vision.url.host, model: vision.model },
+    provider: provider.status(),
     mac: process.platform === 'darwin',
   }
 }
@@ -86,6 +84,7 @@ async function run(input) {
   pending = controller
   try {
     const question = input.match(/^\/ask\s+(.+)$/i)
+    const model = provider.chat()
     let output, kind
     if (question) {
       if (!model) throw Error('请先配置模型，详见设置。此消息未发送。')
@@ -93,7 +92,9 @@ async function run(input) {
       output = await chat(
         model,
         question[1],
-        store.data.settings.record ? store.current.entries : [],
+        store.data.settings.record
+          ? store.current.entries.filter((entry) => entry.context === model.context)
+          : [],
         controller.signal,
         (chunk) => win.webContents.send('chunk', chunk),
       )
@@ -110,7 +111,7 @@ async function run(input) {
       output = result?.text ?? '已记到当前会话'
     }
     if (controller.signal.aborted) throw Error('已停止')
-    store.append(input, output, kind)
+    store.append(input, output, kind, kind === 'chat' ? model.context : undefined)
     return { ...snapshot(), output }
   } finally {
     pending = null
@@ -120,6 +121,12 @@ async function run(input) {
 function handle(event, action, value) {
   if (event.sender !== win.webContents || event.senderFrame.url !== pathToFileURL(page).href)
     throw Error('拒绝未知页面')
+  if (action === 'desktop:input' || action === 'run' || action === 'rename') {
+    const credential = provider.vision()?.key || provider.chat()?.key
+    const text = action === 'rename' ? value?.name : value
+    if (credential?.length >= 8 && typeof text === 'string' && text.includes(credential))
+      throw Error('请勿在指令或历史中输入 API Key')
+  }
   if (typeof action === 'string' && action.startsWith('desktop:'))
     return desktopControl.handle(action, value)
   if (action === 'state') return snapshot()
@@ -139,13 +146,29 @@ function handle(event, action, value) {
     return
   }
   if (pending) throw Error('请先停止当前任务')
-  if (action === 'probe') {
-    pending = new AbortController()
-    return require('./vision.cjs')
-      .probe(vision, nativeImage, pending.signal)
-      .finally(() => {
-        pending = null
-      })
+  if (['provider:save', 'provider:clear', 'provider:test', 'provider:measure'].includes(action)) {
+    const controller = (pending = new AbortController())
+    return (async () => {
+      if (action === 'provider:save' || action === 'provider:clear') {
+        if (action === 'provider:save') await provider.save(value)
+        else await provider.clear()
+        desktopControl.setVision(provider.vision())
+        return provider.status()
+      }
+      const options = provider.draft(value)
+      const move =
+        action === 'provider:measure' ? desktopControl.prepareMove(controller.signal) : null
+      const result = await require('./vision.cjs').probe(
+        options,
+        nativeImage,
+        controller.signal,
+        !!move,
+      )
+      if (result.hit && move) result.move = await move()
+      return result
+    })().finally(() => {
+      pending = null
+    })
   }
   if (action === 'run') return run(value)
   store.change(action, value)
@@ -156,14 +179,12 @@ function handle(event, action, value) {
 
 async function start() {
   store = new Store(path.join(app.getPath('userData'), 'sessions.json'))
-  if (!smoke) {
-    try {
-      model = config(process.env)
-      vision = config({ ...process.env, MOUSEWING_MODEL: process.env.MOUSEWING_VISION_MODEL })
-    } catch {
-      console.warn('Invalid MouseWing model configuration')
-    }
-  }
+  provider = providers(
+    path.join(app.getPath('userData'), 'model-provider.json'),
+    safeStorage,
+    smoke ? {} : process.env,
+  )
+  await provider.load()
   const width = Math.min(692, screen.getPrimaryDisplay().workArea.width)
   win = new BrowserWindow({
     width,
@@ -186,8 +207,13 @@ async function start() {
     },
   })
   const fixture = smoke ? require('../tests/fixture.cjs')(BrowserWindow) : null
-  if (fixture) vision = await fixture.vision()
+  if (fixture) fixture.endpoint = (await fixture.vision()).url.href
+  const vision = provider.vision()
   desktopControl = require('./desktop.cjs').desktop(win, { fixture, vision })
+  win.on('hide', () => {
+    pending?.abort()
+    if (!win.isDestroyed()) win.webContents.send('clear-form')
+  })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.on('close', (event) => {

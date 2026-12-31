@@ -30,7 +30,9 @@ module.exports = (BrowserWindow) => {
     driver[name] = (value) => events.push([name, value])
   }
   const frames = []
+  const network = { connections: 0, requests: 0 }
   const server = require('node:http').createServer(async (req, res) => {
+    network.requests++
     let raw = ''
     for await (const chunk of req) raw += chunk
     const { messages, model } = JSON.parse(raw)
@@ -53,14 +55,16 @@ module.exports = (BrowserWindow) => {
     const { width, height } = require('electron').nativeImage.createFromBuffer(bytes).getSize()
     frames.push({ width, height, goal, executed, model, crop, bytes: bytes.length })
     const decision = executed.length
-      ? { action: 'done' }
-      : { action: goal.startsWith('把鼠标') ? 'move' : 'click', x: 155, y: 250 }
+      ? ['done']
+      : [goal.startsWith('把鼠标') ? 'move' : 'click', 155, 250]
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(decision) } }] }))
   })
+  server.on('connection', () => network.connections++)
   const controls = { answer: 'OK 9000001 7 48 90 336 44 2 0', calls: 0 }
   return {
     controls,
+    network,
     async lookup(query) {
       controls.calls++
       return query.names.includes('搜索') ? controls.answer : 'MISS'

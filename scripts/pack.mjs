@@ -22,6 +22,7 @@ const files = new Set([
   'src/main.cjs',
   'src/preload.cjs',
   'src/chat.cjs',
+  'src/transport.cjs',
   'src/provider.cjs',
   'src/ui/provider.js',
   'src/commands.cjs',

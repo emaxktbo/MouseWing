@@ -1,3 +1,6 @@
+const { channel } = require('./transport.cjs')
+const { createGunzip, createBrotliDecompress, createInflate } = require('node:zlib')
+
 function config(env) {
   if (!env.MOUSEWING_CHAT_URL || !env.MOUSEWING_MODEL) return null
   const url = new URL(env.MOUSEWING_CHAT_URL)
@@ -47,57 +50,113 @@ async function chat(options, prompt, entries, cancel, onText) {
   }
 }
 
-async function complete(options, messages, cancel, onText, vision = false) {
-  const headers = { 'Content-Type': 'application/json' }
+async function complete(options, messages, cancel, onText, vision = false, timing = {}) {
+  const headers = { 'Content-Type': 'application/json', 'Accept-Encoding': 'identity' }
   if (options.key) headers.Authorization = 'Bearer ' + options.key
-  const response = await fetch(options.url, {
-    method: 'POST',
-    headers,
-    redirect: 'error',
-    signal: AbortSignal.any([cancel, AbortSignal.timeout(vision ? 15000 : 90000)]),
-    body: JSON.stringify({
-      model: options.model,
-      messages,
-      stream: true,
-      ...(vision ? { max_tokens: 96, temperature: 0 } : {}),
-    }),
+  const body = JSON.stringify({
+    model: options.model,
+    messages,
+    stream: true,
+    ...(vision ? { max_tokens: 32, temperature: 0 } : {}),
   })
-  if (!response.ok) throw Error('模型请求失败 · HTTP ' + response.status)
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(vision ? 15000 : 90000)])
+  const client = options.channel || channel(options.url)
+  const start = performance.now()
+  let response
+  try {
+    response = await client.post(options.url, headers, body, signal, timing)
+    if (response.statusCode < 200 || response.statusCode >= 300)
+      throw Error('模型请求失败 · HTTP ' + response.statusCode)
+    const output = await readReply(response, vision, (text) => {
+      timing.firstMs ??= performance.now() - start
+      onText(text)
+    })
+    signal.throwIfAborted()
+    return output
+  } catch (error) {
+    response?.destroy()
+    signal.throwIfAborted()
+    throw error
+  } finally {
+    if (!options.channel) client.close()
+  }
+}
+
+async function readReply(response, vision, onText) {
+  let source = response
+  const encoding = response.headers['content-encoding']?.toLowerCase()
+  if (encoding && encoding !== 'identity') {
+    const decoder = new Map([
+      ['br', createBrotliDecompress],
+      ['gzip', createGunzip],
+      ['deflate', createInflate],
+    ]).get(encoding)
+    if (!decoder) throw Error('模型响应编码不受支持')
+    source = decoder()
+    response.on('error', (err) => source.destroy(err))
+    response.pipe(source)
+  }
+  let finished = false
   let output = ''
   let bytes = 0
   async function* chunks() {
-    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    for await (const chunk of source.setEncoding('utf8').iterator({ destroyOnReturn: false })) {
       bytes += chunk.length
       if (bytes > (vision ? 65536 : 4000000)) throw Error('模型响应过大')
       yield chunk
     }
   }
-  function add(text) {
+  function add(choice, field) {
+    if (vision && choice?.finish_reason && choice.finish_reason !== 'stop')
+      throw Error('模型输出不完整')
+    if (choice?.finish_reason === 'stop') finished = true
+    const text = choice?.[field]?.content
     if (typeof text !== 'string' || !text) return
     if (output.length + text.length > 32000) throw Error('回复超过 32000 字符')
     output += text
     onText(text)
   }
-  if ((response.headers.get('content-type') || '').includes('application/json')) {
+  if ((response.headers['content-type'] || '').includes('application/json')) {
     let body = ''
     for await (const chunk of chunks()) body += chunk
-    add(JSON.parse(body).choices?.[0]?.message?.content)
+    add(JSON.parse(body).choices?.[0], 'message')
   } else {
     let buffer = ''
     function consume(line) {
       if (!line.startsWith('data:')) return
       const payload = line.slice(5).trim()
       if (payload === '[DONE]') return true
-      if (payload) add(JSON.parse(payload).choices?.[0]?.delta?.content)
+      if (payload) add(JSON.parse(payload).choices?.[0], 'delta')
     }
-    stream: for await (const chunk of chunks()) {
+    let done = false
+    for await (const chunk of chunks()) {
+      if (done) continue
       buffer += chunk
       const lines = buffer.split('\n')
       buffer = lines.pop()
-      for (const line of lines) if (consume(line)) break stream
+      for (const line of lines)
+        if (consume(line)) {
+          done = true
+          break
+        }
+      // A gateway can delay the terminating HTTP chunk after [DONE].
+      // Drain a short tail for keep-alive without delaying the decision.
+      if (done && !response.complete) {
+        const timer = setTimeout(() => response.destroy(), 1000)
+        timer.unref()
+        source.once('end', () => clearTimeout(timer))
+        source.once('error', () => response.destroy())
+        source.on('data', (chunk) => {
+          bytes += chunk.length
+          if (bytes > (vision ? 65536 : 4000000)) response.destroy()
+        })
+        source.resume()
+        break
+      }
       if (buffer.length > 200000) throw Error('模型响应格式异常')
     }
-    if (buffer) consume(buffer)
+    if (!done && buffer) done = !!consume(buffer)
+    if (vision && !done && !finished) throw Error('模型流中断')
   }
   if (!output.trim()) throw Error('模型没有返回文本')
   return output

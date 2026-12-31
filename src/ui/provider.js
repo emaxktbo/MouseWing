@@ -3,6 +3,14 @@ let lastTiming = ''
 function elapsed(ms) {
   return ms < 1 ? ms.toFixed(2) : ms < 100 ? ms.toFixed(1) : String(Math.round(ms))
 }
+function networkLabel(network) {
+  return (
+    { warm: '预热', reuse: '复用', cold: '新建' }[network.kind] +
+    ' ' +
+    elapsed(network.connectMs) +
+    ' ms'
+  )
+}
 function recordTiming(timing, result) {
   const total = performance.now() - timing.start
   const parts = ['总计 ' + elapsed(total)]
@@ -75,6 +83,8 @@ function providerView(message = '') {
     '仅本次',
     saved.source === 'session' || saved.source === 'env',
   )
+  const preheat = option('preheat', '预热连接', saved.preheat !== false)
+  preheat.title = '应用配置或使用屏幕面板时提前建立连接，不发送 Key、画面或指令。'
   withoutKey.onchange = () => {
     key.value = ''
     key.disabled = withoutKey.checked
@@ -113,7 +123,7 @@ function providerView(message = '') {
   const hint = el(
     'div',
     'muted',
-    '两项测试各发送一张合成图，可能计费。实测会把指针移至面板中心，不点击。',
+    '预热仅建连。测试会发送合成图，可能计费。实测会移鼠至面板中心，不点击。',
   )
   panel.append(box, flags, hint, actions, status)
   async function request(action) {
@@ -130,6 +140,7 @@ function providerView(message = '') {
           key: key.value,
           temporary: temporary.checked,
           withoutKey: withoutKey.checked,
+          preheat: preheat.checked,
         }
     const controls = Array.from(panel.querySelectorAll('input,button')).filter((c) => !c.disabled)
     for (const item of controls) item.disabled = true
@@ -161,11 +172,15 @@ function providerView(message = '') {
         temporary.checked ? '已应用 · 退出后恢复之前的配置' : '已保存并应用 · 无需重启',
       )
     }
-    const { hit, ms, move } = response.data
+    const { hit, ms, move, network } = response.data
     status.classList.toggle('danger', !hit)
     status.textContent =
       (hit ? '连接成功 · 定位正确' : '已连接 · 定位未命中，未移动') +
-      ' · 模型 ' +
+      ' · ' +
+      networkLabel(network) +
+      ' · 首字 ' +
+      elapsed(network.firstMs) +
+      ' ms · 模型 ' +
       elapsed(ms) +
       ' ms' +
       (move == null ? '' : ' · 移动与读回 ' + elapsed(move) + ' ms') +

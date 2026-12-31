@@ -259,7 +259,12 @@ function decisionPanel(d, video, selected, showPoint) {
       expiry = setTimeout(() => cancel('建议已过期，请重新提交'), 12000)
       const info = choice.cached
         ? '缓存命中 · 未发送'
-        : '模型 ' + Math.round(choice.ms) + ' ms · ' + (jpeg.byteLength / 1024).toFixed(1) + ' KB'
+        : networkLabel(choice.network) +
+          ' · 模型 ' +
+          Math.round(choice.ms) +
+          ' ms · ' +
+          (jpeg.byteLength / 1024).toFixed(1) +
+          ' KB'
       d.announce(
         info +
           ' · ' +

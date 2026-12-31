@@ -2,6 +2,7 @@
 // with the encrypted value so changing the plaintext URL cannot redirect it.
 const fs = require('node:fs/promises')
 const { randomUUID, createHash } = require('node:crypto')
+const { channel } = require('./transport.cjs')
 const { config } = require('./chat.cjs')
 
 function endpoint(raw) {
@@ -28,7 +29,7 @@ function fields(value) {
   const text = value.text?.trim() ? modelId(value.text) : model
   if (/(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test([url.href, model, text].join(' ')))
     throw Error('请只在 Key 栏中填写密钥')
-  return { url, model, text }
+  return { url, model, text, preheat: value.preheat !== false }
 }
 
 function vault(storage, platform = process.platform) {
@@ -60,8 +61,12 @@ function vault(storage, platform = process.platform) {
 function providers(file, storage, env = {}) {
   const secure = vault(storage)
   let current, warning
+  function apply(next) {
+    current?.channel.close()
+    current = next ? { ...next, channel: channel(next.url) } : null
+  }
   function defaults() {
-    current = null
+    apply(null)
     warning = ''
     try {
       if (!env.MOUSEWING_CHAT_URL || !(env.MOUSEWING_VISION_MODEL || env.MOUSEWING_MODEL)) return
@@ -70,7 +75,7 @@ function providers(file, storage, env = {}) {
         model: env.MOUSEWING_VISION_MODEL || env.MOUSEWING_MODEL,
         text: env.MOUSEWING_MODEL,
       })
-      current = {
+      apply({
         ...base,
         model: env.MOUSEWING_VISION_MODEL || '',
         text: env.MOUSEWING_MODEL || '',
@@ -78,7 +83,8 @@ function providers(file, storage, env = {}) {
         context: createHash('sha256').update(base.url.href).digest('hex'),
         source: 'env',
         environmentKey: !!env.MOUSEWING_API_KEY,
-      }
+        preheat: env.MOUSEWING_PREHEAT !== '0',
+      })
     } catch {
       warning = '环境变量配置无效，请重新填写'
     }
@@ -92,7 +98,7 @@ function providers(file, storage, env = {}) {
       warning = '无法读取模型配置，请检查目录权限'
       return
     }
-    current = null
+    apply(null)
     try {
       const saved = JSON.parse(contents)
       const base = fields(saved)
@@ -103,7 +109,7 @@ function providers(file, storage, env = {}) {
           throw Error()
         key = plain.key
       }
-      current = { ...base, key, context: saved.context || randomUUID(), source: 'disk' }
+      apply({ ...base, key, context: saved.context || randomUUID(), source: 'disk' })
       warning = ''
     } catch {
       warning = '无法解锁已存配置，已停用模型。请解锁后重启或重新填写。'
@@ -138,7 +144,7 @@ function providers(file, storage, env = {}) {
   async function save(value) {
     const base = draft(value)
     base.context =
-      current?.url.href === base.url.href && current.key === base.key
+      current?.url.href === base.url.href && (current.key || '') === base.key
         ? current.context
         : randomUUID()
     let source = 'session'
@@ -150,6 +156,7 @@ function providers(file, storage, env = {}) {
         model: base.model,
         text: base.text,
         context: base.context,
+        preheat: base.preheat,
       }
       if (base.key) {
         const sealed = await secure.seal(JSON.stringify({ url: saved.url, key: base.key }))
@@ -165,13 +172,13 @@ function providers(file, storage, env = {}) {
       }
       source = 'disk'
     }
-    current = { ...base, source }
+    apply({ ...base, source })
     warning = ''
   }
   function status() {
     if (!current) return { warning }
     const { url, model, text, key, source } = current
-    return { url: url.href, model, text, hasKey: !!key, source }
+    return { url: url.href, model, text, hasKey: !!key, source, preheat: current.preheat }
   }
   async function clear() {
     try {
@@ -187,6 +194,13 @@ function providers(file, storage, env = {}) {
     draft,
     status,
     clear,
+    close: () => apply(null),
+    probe(value) {
+      const options = draft(value)
+      if (current?.url.href === options.url.href && (current.key || '') === options.key)
+        options.channel = current.channel
+      return options
+    },
     vision: () => (current?.model ? current : null),
     chat: () => (current?.text ? { ...current, model: current.text } : null),
   }

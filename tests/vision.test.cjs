@@ -254,3 +254,50 @@ test('clearing the cache while awaiting a model reply prevents a late refill', a
   await decision
   assert.equal(p.prepare('find').mayReuse, false)
 })
+test('short actions use the same coordinate, key and literal checks as object replies', () => {
+  const choose = (a) => decode(JSON.stringify(a), display, '输入「Hello」')
+  for (const action of ['click', 'move', 'right'])
+    assert.deepEqual(choose([action, 500, 1000]), choose({ action, x: 500, y: 1000 }))
+  assert.deepEqual(
+    choose(['scroll', 8, 9, -2]),
+    choose({ action: 'scroll', x: 8, y: 9, steps: -2 }),
+  )
+  assert.equal(choose(['key', 'tab']).command.key, 'tab')
+  assert.equal(choose(['type']).command.text, 'Hello')
+  for (const action of ['stop', 'done']) assert.equal(choose([action]).state, action)
+  for (const bad of [
+    [],
+    ['stop', 'x'],
+    ['type', 'hello'],
+    ['key', 'enter'],
+    ['key', ['tab']],
+    ['click', 0],
+    ['move', 1, 2, 3],
+    ['click', -1, 0],
+    ['right', '1', 2],
+    ['scroll', 1, 1, 0],
+    ['scroll', 3, 4, 12],
+    [['click', 1, 2], ['done']],
+  ])
+    assert.throws(() => choose(bad), /无效动作/)
+  assert.throws(() => decode('["type"]', display), /无效动作/)
+})
+test('compact request is bounded and truncated model output cannot be approved', async (t) => {
+  let total = 0
+  const p = await service(t, (body, res) => {
+    assert.equal(body.max_tokens, 32)
+    assert.match(body.messages[0].content, /JSON array/)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(
+      JSON.stringify({
+        choices: [
+          { finish_reason: total++ ? 'stop' : 'length', message: { content: '["click",2,3]' } },
+        ],
+      }),
+    )
+  })
+  const first = p.prepare('find')
+  await assert.rejects(p.decide({ ...first, jpeg }, display))
+  assert.throws(() => p.take(first.id))
+  assert.equal((await p.decide({ ...p.prepare('find'), jpeg }, display)).command.kind, 'click')
+})

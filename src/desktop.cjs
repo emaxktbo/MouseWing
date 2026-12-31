@@ -156,6 +156,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       if (!resolve(value)) throw Error('屏幕已断开')
       end(false)
       selected = value
+      if (vision?.preheat) vision.channel.warm()
       if (!warmed && !fixture && !wayland) {
         warmed = true
         void scan(lookupPath(app.isPackaged), null, new AbortController().signal).then(

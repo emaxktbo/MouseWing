@@ -157,10 +157,12 @@ function handle(event, action, value) {
       if (action === 'provider:save' || action === 'provider:clear') {
         if (action === 'provider:save') await provider.save(value)
         else await provider.clear()
-        desktopControl.setVision(provider.vision())
+        const vision = provider.vision()
+        desktopControl.setVision(vision)
+        if (action === 'provider:save' && vision?.preheat) vision.channel.warm()
         return provider.status()
       }
-      const options = provider.draft(value)
+      const options = provider.probe(value)
       const move =
         action === 'provider:measure' ? desktopControl.prepareMove(controller.signal) : null
       const result = await require('./vision.cjs').probe(
@@ -267,6 +269,7 @@ if (!smoke && !app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('before-quit', () => {
     quitting = true
+    provider?.close()
     pending?.abort()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

@@ -181,3 +181,20 @@ test('streamed gateway echoes do not reach the renderer or history', async (t) =
   )
   assert.ok(!displayed.includes(key.slice(0, 6)))
 })
+test('preheat preference persists, drafts share only matching connections, and clearing closes them', async (t) => {
+  const file = sandbox(t)
+  const p = providers(file, storage())
+  const opts = { ...sample(), key: '', preheat: false }
+  await p.save(opts)
+  await p.load()
+  assert.equal(p.status().preheat, false)
+  const active = p.vision().channel
+  assert.equal(p.probe(opts).channel, active)
+  assert.equal(p.chat().channel, active)
+  assert.equal(p.probe({ ...opts, key: randomUUID() }).channel, undefined)
+  assert.equal(p.probe({ ...opts, url: 'https://example.invalid/changed' }).channel, undefined)
+  assert.ok(!('channel' in p.status()))
+  const url = p.vision().url
+  await p.clear()
+  assert.throws(() => active.post(url), /服务已变更/)
+})

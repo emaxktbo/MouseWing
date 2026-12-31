@@ -48,10 +48,10 @@ module.exports = (BrowserWindow) => {
       return res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
     }
     const [text, image] = messages[1].content
-    const { goal, executed } = JSON.parse(text.text)
+    const { goal, executed, crop } = JSON.parse(text.text)
     const bytes = Buffer.from(image.image_url.url.split(',')[1], 'base64')
     const { width, height } = require('electron').nativeImage.createFromBuffer(bytes).getSize()
-    frames.push({ width, height, goal, executed, model })
+    frames.push({ width, height, goal, executed, model, crop, bytes: bytes.length })
     const decision = executed.length
       ? { action: 'done' }
       : { action: goal.startsWith('把鼠标') ? 'move' : 'click', x: 155, y: 250 }

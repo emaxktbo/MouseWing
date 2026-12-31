@@ -33,6 +33,7 @@ const files = new Set([
   'src/ui/decision.js',
   'src/ui/desktop.js',
   'src/ui/frames.js',
+  'src/ui/region.js',
   'src/ui/analysis.js',
   'src/store.cjs',
   'src/ui/index.html',

@@ -123,7 +123,12 @@ function handle(event, action, value) {
     throw Error('拒绝未知页面')
   if (action === 'desktop:input' || action === 'run' || action === 'rename') {
     const credential = provider.vision()?.key || provider.chat()?.key
-    const text = action === 'rename' ? value?.name : value
+    const text =
+      action === 'rename'
+        ? value?.name
+        : action === 'desktop:input' && typeof value === 'object'
+          ? value?.text
+          : value
     if (credential?.length >= 8 && typeof text === 'string' && text.includes(credential))
       throw Error('请勿在指令或历史中输入 API Key')
   }

@@ -1,3 +1,5 @@
+const { createHash } = require('node:crypto')
+const { regionBounds } = require('./ui/region.js')
 const { typingLiteral } = require('./intent.cjs')
 const { complete } = require('./chat.cjs')
 const { parseAction } = require('./control.cjs')
@@ -7,8 +9,9 @@ const instructions = `Choose the next single desktop action for the user's goal 
 {"action":"scroll","x":500,"y":500,"steps":3} (positive down, negative up)
 {"action":"key","key":"tab"} (only tab, escape, up, down, left, right, pageup, pagedown)
 {"action":"type"} (only if literalInput is true and the requested field is already focused. NEVER include text, the app supplies the literal.)
-Coordinates MUST be integers normalized from 0 to 1000 on both axes with origin top left. Aim at the center of a visible target. Do not repeat failed actions.`
-function decode(text, bounds, goal = '') {
+Coordinates MUST be integers normalized from 0 to 1000 within the provided IMAGE with origin top left, even when cropped. Executed coordinates are full display pixels. Never infer controls outside the image. Aim at the center of a visible target. Do not repeat failed actions.`
+function decode(text, bounds, goal = '', region) {
+  const area = regionBounds(region, bounds)
   const invalid = () => {
     throw Error('视觉模型返回了无效动作，未执行')
   }
@@ -49,15 +52,79 @@ function decode(text, bounds, goal = '') {
       action +
       (scroll ? ' ' + steps : '') +
       ' ' +
-      scale(x, bounds.width) +
+      (area.x + scale(x, area.width)) +
       ' ' +
-      scale(y, bounds.height)
+      (area.y + scale(y, area.height))
   }
   return { state: 'confirm', raw, command: parseAction(raw) }
 }
 
 // One short-lived task per panel. No frames or arbitrary model text in task state.
-function planner(options) {
+function planner(options, now = () => performance.now()) {
+  // Scope to this provider instance and preview session. Only a digest
+  // and validated pointer actions survive, never images, text or input.
+  const cache = new Map()
+  let revision = 0
+  function clear() {
+    revision++
+    cache.clear()
+  }
+  function prune() {
+    const time = now()
+    for (const [id, entry] of cache) if (entry.expires <= time) cache.delete(id)
+  }
+  function cached(key) {
+    prune()
+    const entry = cache.get(key)
+    if (!entry) return null
+    cache.delete(key)
+    cache.set(key, entry)
+    return structuredClone(entry.choice)
+  }
+  function remember(key, choice) {
+    if (!key || !['click', 'move', 'right'].includes(choice.command?.kind)) return
+    if (cache.size >= 8) cache.delete(cache.keys().next().value)
+    cache.set(key, { expires: now() + 15000, choice: structuredClone(choice) })
+  }
+  function cacheKey(current, area, bounds, fingerprint, jpeg) {
+    if (current.previous.length) return null
+    if (
+      fingerprint != null &&
+      (typeof fingerprint !== 'string' ||
+        !/^\d{1,4}x\d{1,4}:0\.\d{1,2}:[a-f0-9]{64}$/.test(fingerprint))
+    )
+      throw Error('画面指纹无效')
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          options.url.href,
+          options.model,
+          bounds.width,
+          bounds.height,
+          area,
+          current.goal,
+          fingerprint == null ? 'jpeg' : 'pixels',
+        ]),
+      )
+      .update(fingerprint ?? jpeg)
+      .digest('hex')
+  }
+  function reuse(current, key, start) {
+    const hit = key ? cached(key) : null
+    if (!hit) return null
+    Object.assign(current, { phase: 'confirm', choice: hit, until: performance.now() + 12000 })
+    return { ...hit, id: current.id, ms: performance.now() - start, cached: true }
+  }
+  function lookup({ id, region, fingerprint }, bounds) {
+    const current = requireStep(id, 'ready')
+    const start = performance.now()
+    if (fingerprint == null) return null
+    return reuse(
+      current,
+      cacheKey(current, regionBounds(region, bounds), bounds, fingerprint),
+      start,
+    )
+  }
   let job,
     serial = 0
   function cancel() {
@@ -72,6 +139,7 @@ function planner(options) {
   function prepare(goal, previous = []) {
     cancel()
     if (!options) throw Error('该任务需要视觉模型，请在设置中查看配置方法')
+    prune()
     job = {
       id: ++serial,
       phase: 'ready',
@@ -80,10 +148,17 @@ function planner(options) {
       previous,
       until: performance.now() + 60000,
     }
-    return { state: 'ready', id: job.id, step: previous.length + 1, host: options.url.host }
+    return {
+      state: 'ready',
+      id: job.id,
+      step: previous.length + 1,
+      host: options.url.host,
+      mayReuse: !previous.length && cache.size > 0,
+    }
   }
-  async function decide({ id, jpeg }, bounds) {
+  async function decide({ id, jpeg, region, useCache = true, fingerprint }, bounds) {
     const current = requireStep(id, 'ready')
+    const startedAtRevision = revision
     current.phase = 'waiting'
     const start = performance.now()
     try {
@@ -96,6 +171,10 @@ function planner(options) {
         jpeg.at(-1) !== 217
       )
         throw Error('画面无效或过大')
+      const area = regionBounds(region, bounds)
+      const key = useCache === true ? cacheKey(current, area, bounds, fingerprint, jpeg) : null
+      const hit = reuse(current, key, start)
+      if (hit) return hit
       const literal = typingLiteral(current.goal)
       const messages = [
         { role: 'system', content: instructions },
@@ -109,6 +188,7 @@ function planner(options) {
                 executed: current.previous,
                 literalInput: !!literal && literal.length <= 64,
                 screen: [bounds.width, bounds.height],
+                crop: [area.x, area.y, area.width, area.height],
               }),
             },
             {
@@ -128,11 +208,12 @@ function planner(options) {
         throw Error('无法获取视觉决策，请检查模型服务及图像支持')
       }
       requireStep(id, 'waiting')
-      const choice = decode(answer, bounds, current.goal)
+      const choice = decode(answer, bounds, current.goal, area)
+      if (startedAtRevision === revision) remember(key, choice)
       if (choice.state === 'confirm') {
         Object.assign(current, { phase: 'confirm', choice, until: performance.now() + 12000 })
       } else cancel()
-      return { ...choice, id, ms: performance.now() - start }
+      return { ...choice, id, cached: false, ms: performance.now() - start }
     } catch (error) {
       if (current === job) cancel()
       throw error
@@ -147,7 +228,7 @@ function planner(options) {
       next: () => (previous.length < 5 ? prepare(goal, [...previous, choice.raw]) : null),
     }
   }
-  return { cancel, prepare, decide, take }
+  return { cancel, clear, prepare, lookup, decide, take }
 }
 // Test provider latency and coordinate convention without capturing or acting.
 async function probe(options, nativeImage, signal, movement = false) {

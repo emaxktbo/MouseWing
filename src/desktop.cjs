@@ -4,6 +4,7 @@ const { parseAction, targetPoint, perform, nativeTarget, moveVerified } = requir
 
 const { namedAction, lookupPath, scan, controlFinder } = require('./access.cjs')
 const { intent } = require('./intent.cjs')
+const { regionBounds } = require('./ui/region.js')
 const { planner } = require('./vision.cjs')
 
 const panicKey = 'CommandOrControl+Shift+F12'
@@ -57,6 +58,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
   const focused = () => !!fixture || win.isFocused()
   function end(notify = true) {
     cancel()
+    plan.clear()
     generation++
     selected = driver = undefined
     clearTimeout(timer)
@@ -147,6 +149,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
         })),
       }
     }
+    if (action === 'desktop:clear-cache') return plan.clear()
     if (action === 'desktop:cancel') return cancel()
     if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
     if (action === 'desktop:select') {
@@ -169,6 +172,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     }
     if (action === 'desktop:disable') {
       cancel()
+      plan.clear()
       driver = undefined
       clearTimeout(timer)
       return
@@ -187,6 +191,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       return { ...rect, x: rect.x - display.bounds.x, y: rect.y - display.bounds.y }
     }
     if (action === 'desktop:mask') return panelRect()
+    if (action === 'desktop:cache') return plan.lookup(value, display.bounds)
     if (action === 'desktop:decide') return plan.decide(value, display.bounds)
     let command, next, verifyMs
     if (action === 'desktop:confirm-control') {
@@ -198,6 +203,8 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       ;({ command, next } = plan.take(value))
     } else if (action === 'desktop:input') {
       cancel()
+      const region = value?.region ? regionBounds(value.region, display.bounds) : null
+      if (region) value = value.text
       const raw = intent(value, display.bounds, process.platform, panelRect())
       if (!raw) {
         const query = namedAction(value)
@@ -207,7 +214,19 @@ function desktop(win, { fixture = null, vision = null } = {}) {
             cancel()
             throw Error('窗口状态已改变，请重新提交')
           }
-          if (result.state === 'native') return result
+          if (result.state === 'native') {
+            const { x, y } = result.command
+            if (
+              !region ||
+              (x >= region.x &&
+                y >= region.y &&
+                x < region.x + region.width &&
+                y < region.y + region.height)
+            )
+              return result
+            finder.cancel()
+            result.reason = '系统控件位于选区外'
+          }
           if (!vision) throw Error(result.reason + ' · 可在预览中手动选点或配置视觉模型')
           return { ...plan.prepare(value), reason: result.reason, lookup: result.ms }
         }

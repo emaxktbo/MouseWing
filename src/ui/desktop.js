@@ -29,7 +29,8 @@ async function desktopSubmit(command) {
   d.decision.cancel()
   const initial = input.value
   d.sending = true
-  const result = await wing.call('desktop:input', text)
+  const region = d.scope.manual()
+  const result = await wing.call('desktop:input', region ? { text, region } : text)
   const duration = result.data?.ms != null ? recordTiming(timing, result.data) : ''
   d.sending = false
   if (d !== live) return
@@ -174,7 +175,7 @@ async function desktopView(prefill = '') {
   const map = el('div', 'control-map')
   map.hidden = true
   stage.append(map)
-  d.decision = decisionPanel(d, video, selected, (point, crop, local) => {
+  d.decision = decisionPanel(d, video, selected, (point, crop, local, cached) => {
     map.hidden = !local || d.streaming
     intro.hidden = !!local || !!d.streaming
     if (local) {
@@ -195,7 +196,12 @@ async function desktopView(prefill = '') {
         el('strong', 'control-label', local.label),
         el('span', 'muted', local.role + ' · ' + (d.streaming ? '实时位置' : '位置示意')),
       )
-    if (crop) zoom.append(el('strong', '', '核对落点'), crop, el('span', 'muted', '发送时的画面'))
+    if (crop)
+      zoom.append(
+        el('strong', '', '核对落点'),
+        crop,
+        el('span', 'muted', cached ? '当前本机画面' : '发送时的画面'),
+      )
     if (point) {
       marker.hidden = false
       marker.style.left = ((point.x + 0.5) / selected().width) * 100 + '%'
@@ -204,7 +210,8 @@ async function desktopView(prefill = '') {
     target = null
     refresh()
   })
-  panel.append(layout, metrics, d.decision.row, d.status)
+  d.scope = visionArea(d, viewport, video, selected)
+  panel.append(layout, d.scope.bar, metrics, d.decision.row, d.status)
   d.announce(
     wayland
       ? 'Wayland · 在系统选择器中选择同一块完整屏幕'
@@ -215,6 +222,7 @@ async function desktopView(prefill = '') {
     revision = 0
   function stop() {
     d.decision.cancel()
+    d.scope.stop()
     d.streaming = false
     revision++
     unwatch?.()
@@ -276,6 +284,7 @@ async function desktopView(prefill = '') {
       if (live !== d || revision !== epoch) return
       d.streaming = true
       viewport.hidden = false
+      d.scope.show()
       intro.hidden = true
       share.textContent = '停止感知'
       share.classList.add('armed')
@@ -294,7 +303,7 @@ async function desktopView(prefill = '') {
           ms.toFixed(1) +
           ' ms'
       })
-      d.announce('绿色框标示变化区域 · 点击预览仅选点，不自动执行')
+      d.announce('单击选点 · 拖动框选视觉范围 · 绿色框仅标示变化')
     } catch {
       if (live !== d || revision !== epoch) return
       stop()
@@ -333,6 +342,7 @@ async function desktopView(prefill = '') {
     })
   }
   viewport.onclick = (e) => {
+    if (d.scope.skipClick()) return
     const bounds = selected()
     if (
       Math.abs(video.videoWidth / video.videoHeight / (bounds.width / bounds.height) - 1) > 0.025

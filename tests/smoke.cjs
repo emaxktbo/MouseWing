@@ -219,14 +219,99 @@ module.exports = async (win, fixture) => {
   await click('.decision .soft')
   await waitFor("live.status.textContent.includes('已完成')")
   assert.deepEqual(fixture.frames[1].executed, ['/click 124 112'])
-  await js('submit()')
-  await click('.decision .soft')
+  // The synthetic animation sits below this stationary search field.
+  const drag = async (x1, y1, x2, y2) =>
+    js(`(()=>{
+    const viewport=$('.desktop-viewport'), rect=$('video').getBoundingClientRect()
+    for(const [type,x,y] of [['pointerdown',${x1},${y1}],['pointermove',${x2},${y2}],['pointerup',${x2},${y2}]]){
+      viewport.dispatchEvent(new PointerEvent(type,{pointerId:3,clientX:rect.left+x*rect.width/800,clientY:rect.top+y*rect.height/450}))
+    }
+  })()`)
+  const decide = () => js("$('.decision .soft').onclick({detail:1})")
+  const cancelDecision = () => click('.decision button:not(.soft)')
+  await js("input.value='点击右上角的菜单'; submit()")
+  assert.deepEqual(await js('live.scope.read().region'), { x: 400, y: 0, width: 400, height: 225 })
+  assert.equal(await js("$('.decision .soft').textContent"), '发送选区和指令')
+  await click('.scope-toggle')
+  assert.equal(await js('live.scope.read().region'), null)
+  await cancelDecision()
+  await js("input.value='点击搜索框';submit()")
+  await drag(370, 150, 50, 80)
+  const area = await js('live.scope.read().region')
+  assert.ok(Math.abs(area.x - 50) <= 3 && Math.abs(area.y - 80) <= 3)
+  assert.equal(fixture.frames.length, 2)
+  await decide()
   await waitFor("$('.decision .soft').textContent==='确认单击'")
+  const shot = fixture.frames[2]
+  assert.deepEqual(shot.crop, [area.x, area.y, area.width, area.height])
+  assert.ok(shot.width < fixture.frames[0].width && shot.height < fixture.frames[0].height)
+  assert.ok(shot.bytes < fixture.frames[0].bytes)
+  console.log(
+    'Full vs crop (JPEG bytes)',
+    fixture.frames[0].bytes,
+    shot.bytes,
+    shot.width,
+    shot.height,
+  )
+  await capture('crop')
+  await cancelDecision()
+  await js('submit()')
+  await decide()
+  assert.ok(await js("live.status.textContent.includes('缓存命中')"))
+  assert.equal(fixture.frames.length, 3)
+  assert.equal(fixture.events.length, count + 2)
+  await capture('cached')
+  await click('.decision .soft')
+  await waitFor('!live.sending')
+  assert.deepEqual(fixture.events.slice(-2), [
+    ['move', area.x + Math.floor(area.width * 0.155), area.y + Math.floor(area.height * 0.25)],
+    ['mouseClick', 'left'],
+  ])
+  assert.ok(await js("lastTiming.includes('缓存')"))
+  await cancelDecision()
+  const timing = await js(`(async()=>{
+    const times=[]
+    const encode=OffscreenCanvas.prototype.convertToBlob
+    let encodes=0
+    OffscreenCanvas.prototype.convertToBlob=function(...args){encodes++;return encode.apply(this,args)}
+    try{
+    for(let i=0;i<20;i++){
+      await submit()
+      const start=performance.now()
+      await $('.decision .soft').onclick({detail:1})
+      times.push(performance.now()-start)
+      if(!live.status.textContent.includes('缓存命中'))throw Error('expected cache hit')
+      $('.decision button:not(.soft)').click()
+    }
+    }finally{OffscreenCanvas.prototype.convertToBlob=encode}
+    if(encodes)throw Error('cache hit unexpectedly encoded a JPEG')
+    return times.sort((a,b)=>a-b)
+  })()`)
+  console.log('Warm cropped decision, 20 local cache hits, ms p50', timing[9], 'p95', timing[18])
+  assert.equal(fixture.frames.length, 3)
+  await click('.vision-band input')
+  await js('submit()')
+  await decide()
+  assert.equal(fixture.frames.length, 4)
+  await cancelDecision()
+  await click('.vision-band input')
+  await js('submit()')
+  await decide()
+  assert.equal(fixture.frames.length, 5)
   await fixture.source.webContents.executeJavaScript("document.querySelector('div').remove()")
   await sleep(250)
   await click('.decision .soft')
   await waitFor("live.status.textContent.includes('变化')")
-  assert.equal(fixture.events.length, count + 2)
+  assert.equal(fixture.events.length, count + 4)
+  await js('submit()')
+  await decide()
+  assert.equal(fixture.frames.length, 6)
+  await cancelDecision()
+  await click('.scope-toggle')
+  await js("$('.vision-band select').value='fast';$('.vision-band select').onchange();submit()")
+  await decide()
+  assert.ok(fixture.frames.at(-1).width <= 720)
+  await cancelDecision()
   assert.ok(!JSON.stringify(await js('data.sessions')).includes('点击搜索框'))
   await js(
     "window.fixtureTrack=document.querySelector('video').srcObject.getVideoTracks()[0];desktopSubmit('输入「Hello」')",

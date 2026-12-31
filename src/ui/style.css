@@ -538,3 +538,46 @@ input[type='checkbox'] {
   max-height: 104px;
   overflow: auto;
 }
+.desktop-viewport {
+  touch-action: none;
+}
+.vision-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid #ffbc55;
+  box-shadow: 0 0 0 1000px #07101799;
+}
+.vision-band:not([hidden]) {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.vision-band span {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+.vision-band label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.vision-band button,
+.vision-band select {
+  padding: 3px 8px;
+  font-size: 12px;
+  background: var(--hover);
+}
+.vision-band + .desktop-metrics {
+  margin-top: 5px;
+}
+#panel:has(.vision-band:not([hidden])) .desktop-stage {
+  height: 201px;
+}
+#panel:has(.vision-band:not([hidden])) video {
+  max-height: 201px;
+}
+#panel:has(.vision-band:not([hidden])) .desktop-tools {
+  gap: 3px;
+}

@@ -8,7 +8,8 @@ function recordTiming(timing, result) {
   const parts = ['总计 ' + elapsed(total)]
   if (timing.lookup != null) parts.push('查找 ' + elapsed(timing.lookup))
   if (result.verifyMs != null) parts.push('复核 ' + elapsed(result.verifyMs))
-  if (timing.model != null || timing.lookup != null) {
+  if (timing.hits) parts.push('缓存 ' + timing.hits + ' 次')
+  if (timing.model != null || timing.lookup != null || timing.hits) {
     parts.push(
       '扣除等待 ' + elapsed(total - timing.wait),
       ...(timing.model != null ? ['模型 ' + elapsed(timing.model)] : []),

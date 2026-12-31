@@ -1,7 +1,7 @@
 {
   "name": "mousewing",
   "productName": "MouseWing",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A keyboard-first desktop command bar for macOS, Windows and Linux",
   "private": true,
   "main": "src/main.cjs",

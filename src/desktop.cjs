@@ -12,6 +12,7 @@ const {
 const { namedAction, fieldIntent, lookupPath, scan, controlFinder } = require('./access.cjs')
 const { intent } = require('./intent.cjs')
 const { regionBounds } = require('./ui/region.js')
+const { recognition, locator } = require('./ocr.cjs')
 const { planner } = require('./vision.cjs')
 
 const panicKey = 'CommandOrControl+Shift+F12'
@@ -42,6 +43,8 @@ function nativeInput() {
 // This object is bound to one trusted window. No driver is created at app startup.
 function desktop(win, { fixture = null, vision = null } = {}) {
   let plan = planner(vision)
+  const reader = recognition(app.isPackaged ? path.join(process.resourcesPath, 'ocr') : null)
+  const ocr = locator(reader)
   let warmed = false
   const lookup = fixture
     ? fixture.lookup
@@ -65,6 +68,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
   function cancel() {
     fillController?.abort()
     finder.cancel()
+    ocr.cancel()
     plan.cancel()
   }
   let selected,
@@ -81,6 +85,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
   const focused = () => !!fixture || win.isFocused()
   function end(notify = true) {
     cancel()
+    reader.close()
     plan.clear()
     generation++
     selected = driver = undefined
@@ -118,7 +123,6 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       !selected
     )
       return grant({})
-    if (vision?.preheat) vision.channel.warm()
     if (fixture) return grant({ video: fixture.source.webContents.mainFrame })
     const epoch = generation
     let source
@@ -173,7 +177,14 @@ function desktop(win, { fixture = null, vision = null } = {}) {
         })),
       }
     }
-    if (action === 'desktop:clear-cache') return plan.clear()
+    if (action === 'desktop:ocr-close') {
+      ocr.cancel()
+      return reader.close()
+    }
+    if (action === 'desktop:clear-cache') {
+      reader.close()
+      return plan.clear()
+    }
     if (action === 'desktop:cancel') return cancel()
     if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
     if (action === 'desktop:select') {
@@ -186,6 +197,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     }
     if (action === 'desktop:disable') {
       cancel()
+      reader.close()
       plan.clear()
       driver = undefined
       clearTimeout(timer)
@@ -197,7 +209,6 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       timeout()
       return true
     }
-    if (!driver) throw Error('请先启用控制')
     const display = resolve(selected)
     function panelRect() {
       if (fixture || wayland) return null
@@ -205,11 +216,24 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       return { ...rect, x: rect.x - display.bounds.x, y: rect.y - display.bounds.y }
     }
     if (action === 'desktop:mask') return panelRect()
+    if (action === 'desktop:ocr-warm') return reader.warm()
+    if (action === 'desktop:extract') {
+      cancel()
+      return reader.run(value)
+    }
+    if (!driver) throw Error('请先启用控制')
+    if (action === 'desktop:ocr') {
+      const hit = await ocr.decide(value, display.bounds)
+      if (!hit.reason) return hit
+      if (!vision || hit.ambiguous) throw Error(hit.reason + ' · 未发送画面')
+      return { ...plan.prepare(hit.goal), reason: hit.reason }
+    }
     if (action === 'desktop:cache') return plan.lookup(value, display.bounds)
     if (action === 'desktop:decide') return plan.decide(value, display.bounds)
     let command, next, verifyMs, focusedText, focusMs
     const localStart = performance.now()
-    if (action === 'desktop:confirm-control') {
+    if (action === 'desktop:confirm-ocr') command = ocr.take(value)
+    else if (action === 'desktop:confirm-control') {
       const epoch = generation
       ;({ command, verifyMs, focusedText } = await finder.take(value))
       if (!active() || !focused() || !driver || epoch !== generation || executing || transferring)
@@ -219,7 +243,8 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     } else if (action === 'desktop:input') {
       cancel()
       const region = value?.region ? regionBounds(value.region, display.bounds) : null
-      if (region) value = value.text
+      const tryOCR = value?.ocr === true
+      if (region || tryOCR) value = value.text
       const cursor = () => {
         if (wayland && !fixture) throw Error('当前 Wayland 无法核对鼠标位置')
         if (fixture) {
@@ -254,6 +279,11 @@ function desktop(win, { fixture = null, vision = null } = {}) {
             result.reason = '系统控件位于选区外'
           }
           if (field) throw Error(result.reason + ' · 已停止填框，未发送文字')
+          if (tryOCR) {
+            if (result.reason === '存在多个同名控件' && !region)
+              throw Error('存在多个同名控件，请先框选目标')
+            return { ...ocr.prepare(query, value, region), lookup: result.ms }
+          }
           if (!vision) throw Error(result.reason + ' · 可在预览中手动选点或配置视觉模型')
           return { ...plan.prepare(value), reason: result.reason, lookup: result.ms }
         }

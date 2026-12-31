@@ -64,6 +64,32 @@ function snapshotFrame(video, display, mask, scope) {
       preview.src = crop.toDataURL()
       return preview
     },
+    gray() {
+      const rgba = ctx.getImageData(0, 0, width, height).data
+      const gray = new Uint8Array(width * height)
+      for (let i = 0, j = 0; i < gray.length; i++, j += 4)
+        gray[i] = (77 * rgba[j] + 150 * rgba[j + 1] + 29 * rgba[j + 2]) >> 8
+      return gray
+    },
+    unchanged(box) {
+      if (!ready()) return false
+      const { x, y, width: bw, height: bh } = box
+      const fresh = new OffscreenCanvas(bw, bh).getContext('2d', { willReadFrequently: true })
+      fresh.drawImage(
+        video,
+        left + (x * w) / width,
+        top + (y * h) / height,
+        (bw * w) / width,
+        (bh * h) / height,
+        0,
+        0,
+        bw,
+        bh,
+      )
+      const a = ctx.getImageData(x, y, bw, bh).data,
+        b = fresh.getImageData(0, 0, bw, bh).data
+      return comparePixels(a, b, bw, bh).ratio < 0.01
+    },
     async fingerprint() {
       // Only hash the actual, masked model input. Preflight can avoid JPEG
       // encoding and copying the image to the main process on a cache hit.
@@ -122,9 +148,18 @@ function decisionPanel(d, video, selected, showPoint) {
   const dismiss = button('取消', () => cancel())
   row.append(label, accept, dismiss)
   row.hidden = true
+  const output = el('textarea', 'ocr-text')
+  output.readOnly = true
+  output.spellcheck = false
+  output.hidden = true
+  output.setAttribute('aria-label', '本机 OCR 识别结果')
+  video.closest('.desktop-stage').append(output)
   let task, expiry
   function reset() {
     task = null
+    output.hidden = true
+    output.value = ''
+    dismiss.textContent = '取消'
     clearTimeout(expiry)
     row.hidden = true
     accept.onclick = null
@@ -144,11 +179,82 @@ function decisionPanel(d, video, selected, showPoint) {
     cancel()
     d.warn(error)
   }
+  function extract() {
+    if (d.sending || !d.streaming) return
+    cancel()
+    return begin({ state: 'extract' })
+  }
+  async function recognize(state) {
+    const reading = state.state === 'extract'
+    label.textContent = reading ? '正在提取文字…' : '正在定位文字…'
+    label.title = '本机 OCR'
+    accept.hidden = true
+    d.announce('仅在本机识别 · 不发送画面')
+    try {
+      if (!reading) d.scope.setGoal(state.goal)
+      const scope = d.scope.read()
+      const mask = await wing.call('desktop:mask')
+      if (task !== state) return
+      if (mask.error) return fail(mask.error)
+      // Keep small type legible. OCR uses a grayscale crop, not a JPEG.
+      const frame = snapshotFrame(video, selected(), mask.data, { ...scope, profile: 'detail' })
+      const result = await wing.call(reading ? 'desktop:extract' : 'desktop:ocr', {
+        id: state.id,
+        region: frame.area,
+        pixels: frame.gray(),
+        width: frame.width,
+        height: frame.height,
+        reuse: scope.useCache,
+      })
+      if (task !== state) return
+      if (result.error) return fail(result.error)
+      const hit = result.data
+      const cost = performance.now() - state.ready
+      if (reading) {
+        if (!hit.text) return fail('未识别到文字，请尝试框选清晰区域')
+        output.value = hit.text
+        output.hidden = false
+        output.focus()
+        output.select()
+        label.textContent = '本机 OCR · ' + elapsed(cost) + ' ms'
+        dismiss.textContent = '关闭'
+        d.announce('可选择并复制文字 · 不保存到历史')
+        return
+      }
+      state.timing.ocr = cost
+      if (hit.state === 'ready') return begin({ ...hit, goal: state.goal, timing: state.timing })
+      const c = hit.command
+      if (!frame.check(c) || !frame.unchanged(hit.box))
+        return stale('目标文字已变化或被遮挡，请重新提交')
+      state.box = hit.box
+      if (hit.cached) state.timing.hits = 1
+      showPoint(c, frame.zoom(c), null, true)
+      label.textContent = '本机 OCR · X ' + c.x + '   Y ' + c.y
+      accept.textContent = '确认' + { click: '单击', right: '右击', move: '移动' }[c.kind]
+      accept.hidden = false
+      accept.onclick = (e) => {
+        if (e.detail < 2) return approve(state, frame, c)
+      }
+      d.announce(
+        (hit.cached ? '缓存命中 · ' : '') +
+          '识别 ' +
+          elapsed(cost) +
+          ' ms · 置信度 ' +
+          Math.round(hit.confidence) +
+          '% · 未发送画面 · 12 秒内确认',
+      )
+      state.ready = performance.now()
+      expiry = setTimeout(() => cancel('建议已过期，请重新提交'), 12000)
+    } catch {
+      if (task === state) fail('本机 OCR 未完成，请检查预览或缩小选区')
+    }
+  }
   function begin(state) {
     reset()
     state.ready = performance.now()
     task = state
     row.hidden = false
+    if (state.state === 'ocr' || state.state === 'extract') return recognize(state)
     if (state.state === 'native') {
       const c = state.command
       label.textContent = '本机定位 · X ' + c.x + '   Y ' + c.y
@@ -288,7 +394,8 @@ function decisionPanel(d, video, selected, showPoint) {
   async function approve(state, frame, command) {
     if (task !== state || d.sending) return
     try {
-      if (frame && !frame.check(command)) return stale('目标附近画面已变化，已取消执行')
+      if (frame && (!frame.check(command) || (state.box && !frame.unchanged(state.box))))
+        return stale('目标附近画面已变化，已取消执行')
     } catch {
       return fail('实时画面不可用，已取消执行')
     }
@@ -299,7 +406,14 @@ function decisionPanel(d, video, selected, showPoint) {
       d.announce('正在核对控件位置…')
     } else reset()
     d.sending = true
-    const result = await wing.call(local ? 'desktop:confirm-control' : 'desktop:approve', state.id)
+    const result = await wing.call(
+      local
+        ? 'desktop:confirm-control'
+        : state.state === 'ocr'
+          ? 'desktop:confirm-ocr'
+          : 'desktop:approve',
+      state.id,
+    )
     const duration = result.data ? recordTiming(state.timing, result.data) : ''
     if (local) {
       if (task !== state) {
@@ -323,5 +437,5 @@ function decisionPanel(d, video, selected, showPoint) {
       d.announce('本轮结束 · ' + duration)
     }
   }
-  return { row, begin, cancel, scopeChanged }
+  return { row, begin, cancel, scopeChanged, extract }
 }

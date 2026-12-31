@@ -230,10 +230,21 @@ module.exports = async (win, fixture) => {
   await waitFor('live.enabled')
   await click(enable)
   await waitFor('!live.enabled')
+  const beforePreview = { ...fixture.network }
   await js("document.querySelector('.head .soft').click()", true)
   await waitFor("live && document.querySelector('video').videoWidth > 0")
   await waitFor("document.querySelector('.desktop-metrics').textContent.includes('FPS')")
   await sleep(1400)
+  await click('.extract')
+  await waitFor("!$('.ocr-text').hidden || live.status.classList.contains('danger')")
+  assert.ok(
+    await js(
+      "!live.enabled && $('.ocr-text').value.includes('MouseWing') && $('.ocr-text').value.includes('搜索')",
+    ),
+  )
+  assert.deepEqual(fixture.network, beforePreview)
+  await capture('extract')
+  await click('.decision button:not(.soft)')
   console.log(
     'Synthetic screen:',
     await js("document.querySelector('.desktop-metrics').textContent"),
@@ -277,6 +288,81 @@ module.exports = async (win, fixture) => {
   assert.ok(await js("$('.source-tag').textContent==='系统控件' && !$('.aim').hidden"))
   await capture('controls-live')
   await click('.decision button:not(.soft)')
+  const drag = async (x1, y1, x2, y2) =>
+    js(`(()=>{
+    const viewport=$('.desktop-viewport'), rect=$('video').getBoundingClientRect()
+    for(const [type,x,y] of [['pointerdown',${x1},${y1}],['pointermove',${x2},${y2}],['pointerup',${x2},${y2}]]){
+      viewport.dispatchEvent(new PointerEvent(type,{pointerId:3,clientX:rect.left+x*rect.width/800,clientY:rect.top+y*rect.height/450}))
+    }
+  })()`)
+  const noRemote = { ...fixture.network }
+  const beforeOcr = fixture.events.length
+  fixture.controls.answer = 'MISS'
+  await js('submit()')
+  assert.ok(await js("$('.decision span').textContent.startsWith('本机 OCR')"))
+  assert.equal(fixture.events.length, beforeOcr)
+  await capture('ocr')
+  const original = await fixture.source.webContents.executeJavaScript(
+    "document.querySelector('div').textContent",
+  )
+  await fixture.source.webContents.executeJavaScript(
+    "document.querySelector('div').textContent='Moved'",
+  )
+  await sleep(250)
+  await click('.decision .soft')
+  await waitFor("live.status.textContent.includes('变化')")
+  assert.equal(fixture.events.length, beforeOcr)
+  await fixture.source.webContents.executeJavaScript(
+    "document.querySelector('div').textContent=" + JSON.stringify(original),
+  )
+  await sleep(250)
+  await js('submit()')
+  await click('.decision .soft')
+  await waitFor("!live.sending && lastTiming.includes('OCR')")
+  assert.deepEqual(fixture.events.at(-1), ['mouseClick', 'left'])
+  const [, ocrX, ocrY] = fixture.events.at(-2)
+  assert.ok(ocrX >= 64 && ocrX <= 130 && ocrY >= 90 && ocrY < 135)
+  assert.equal(fixture.events.length, beforeOcr + 2)
+  assert.ok(!(await js("lastTiming.includes('模型')")))
+  await js("input.value='点击搜索框'")
+  const bench = async (name, cached) => {
+    const times = await js(`(async()=>{
+      const times=[]
+      for(let i=0;i<21;i++){
+        const start=performance.now()
+        await submit()
+        if(!$('.decision span').textContent.startsWith('本机 OCR'))throw Error('no local match')
+        if(i>0&&live.status.textContent.includes('缓存命中')!==${cached})throw Error('unexpected OCR cache state')
+        if(i>0)times.push(performance.now()-start)
+        $('.decision button:not(.soft)').click()
+      }
+      return times.sort((a,b)=>a-b)
+    })()`)
+    console.log(
+      'Local OCR, submit to suggestion, 20 samples',
+      name,
+      'ms p50',
+      times[9].toFixed(2),
+      'p95',
+      times[18].toFixed(2),
+    )
+  }
+  await click('.vision-band input')
+  await bench('full', false)
+  await drag(370, 150, 50, 80)
+  await bench('crop', false)
+  await click('.vision-band input')
+  await bench('crop cached', true)
+  assert.equal(fixture.events.length, beforeOcr + 2)
+  assert.deepEqual(fixture.network, noRemote)
+  await click('.scope-toggle')
+  await click('.scope-toggle')
+  await js("input.value='点击不存在的按钮';submit()")
+  assert.ok(await js("$('.decision .soft').textContent==='发送一帧和指令'"))
+  assert.equal(fixture.frames.length, 0)
+  await click('.decision button:not(.soft)')
+  await js("input.value='点击搜索框'")
+  await click('[aria-label="本机 OCR"]')
   fixture.controls.answer = 'MANY'
   const count = fixture.events.length
   await js('submit()')
@@ -304,13 +390,6 @@ module.exports = async (win, fixture) => {
   await waitFor("live.status.textContent.includes('已完成')")
   assert.deepEqual(fixture.frames[1].executed, ['/click 124 112'])
   // The synthetic animation sits below this stationary search field.
-  const drag = async (x1, y1, x2, y2) =>
-    js(`(()=>{
-    const viewport=$('.desktop-viewport'), rect=$('video').getBoundingClientRect()
-    for(const [type,x,y] of [['pointerdown',${x1},${y1}],['pointermove',${x2},${y2}],['pointerup',${x2},${y2}]]){
-      viewport.dispatchEvent(new PointerEvent(type,{pointerId:3,clientX:rect.left+x*rect.width/800,clientY:rect.top+y*rect.height/450}))
-    }
-  })()`)
   const decide = () => js("$('.decision .soft').onclick({detail:1})")
   const cancelDecision = () => click('.decision button:not(.soft)')
   await js("input.value='点击右上角的菜单'; submit()")

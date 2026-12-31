@@ -101,7 +101,21 @@ function visionArea(d, viewport, video, selected) {
     null,
     'scope-toggle',
   )
-  bar.append(summary, reset, profile, cacheLabel)
+  const ocr = el('input')
+  ocr.type = 'checkbox'
+  ocr.checked = true
+  ocr.setAttribute('aria-label', '本机 OCR')
+  const ocrLabel = el('label')
+  ocrLabel.append(ocr, document.createTextNode('OCR'))
+  ocrLabel.title = '系统控件未命中时，在本机识别文字并定位，无需模型'
+  ocr.onchange = () => {
+    d.decision.cancel()
+    wing.call(ocr.checked ? 'desktop:ocr-warm' : 'desktop:ocr-close')
+    d.announce(ocr.checked ? '本机 OCR 定位已开启' : '自动 OCR 定位已关闭')
+  }
+  const extract = button('提取文字', () => d.decision.extract(), null, 'extract')
+  extract.title = '仅识别当前范围内的文字，无需启用控制'
+  bar.append(summary, reset, profile, cacheLabel, ocrLabel, extract)
   let manual = null,
     active = null,
     auto = true,
@@ -217,6 +231,9 @@ function visionArea(d, viewport, video, selected) {
     },
     note(ms) {
       lastMs = ms
+    },
+    ocr() {
+      return ocr.checked
     },
     manual() {
       return manual

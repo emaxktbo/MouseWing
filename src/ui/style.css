@@ -599,3 +599,24 @@ input[type='checkbox'] {
   color: #80ffdf;
   background: #24474a;
 }
+
+.desktop-stage {
+  position: relative;
+}
+.ocr-text {
+  position: absolute;
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  resize: none;
+  user-select: text;
+  border: none;
+  padding: 12px;
+  border-radius: 8px;
+  background: #142630;
+  color: #e9fffb;
+  font: 14px/1.6 system-ui;
+}
+.vision-band .extract {
+  color: var(--accent);
+}

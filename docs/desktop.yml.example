@@ -33,6 +33,9 @@ jobs:
       - name: Desktop smoke test
         if: runner.os != 'Linux'
         run: npm run smoke
+      - name: Provide Chinese glyphs for the OCR test page
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
       - name: Desktop smoke test on X11
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run smoke

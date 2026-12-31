@@ -30,6 +30,7 @@ const files = new Set([
   'src/desktop.cjs',
   'src/intent.cjs',
   'src/access.cjs',
+  'src/ocr.cjs',
   'src/vision.cjs',
   'src/ui/decision.js',
   'src/ui/desktop.js',
@@ -82,8 +83,35 @@ try {
     )
       throw Error('原生输入组件未通过检查')
   }
+  // Only the SIMD LSTM core and two integer language packs ship. No downloader.
+  const ocr = path.join(stage, 'ocr')
+  fs.mkdirSync(ocr)
+  const core = path.join(stage, 'node_modules', 'tesseract.js-core')
+  const resources = [
+    path.join(root, 'src', 'ocr.cjs'),
+    path.join(core, 'LICENSE'),
+    path.join(core, 'tesseract-core-simd-lstm.js'),
+    path.join(core, 'tesseract-core-simd-lstm.wasm'),
+    ...['chi_sim', 'eng'].map((lang) =>
+      path.join(
+        stage,
+        'node_modules',
+        '@tesseract.js-data',
+        lang,
+        '4.0.0_best_int',
+        lang + '.traineddata.gz',
+      ),
+    ),
+    path.join(root, 'docs', 'OCR-NOTICE.txt'),
+  ]
+  for (const source of resources) {
+    const file = path.basename(source)
+    if (!fs.lstatSync(source).isFile() || checks.inspect(file, fs.readFileSync(source)))
+      throw Error('OCR 资源检查失败 ' + file)
+    fs.copyFileSync(source, path.join(ocr, file))
+  }
   const [folder] = await packager({
-    extraResource: [native, license, buildLookup(platform, arch, stage)],
+    extraResource: [native, license, ocr, buildLookup(platform, arch, stage)],
     dir: root,
     name: 'MouseWing',
     platform,

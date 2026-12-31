@@ -30,7 +30,8 @@ async function desktopSubmit(command) {
   const initial = input.value
   d.sending = true
   const region = d.scope.manual()
-  const result = await wing.call('desktop:input', region ? { text, region } : text)
+  const ocr = d.streaming && d.scope.ocr()
+  const result = await wing.call('desktop:input', region || ocr ? { text, region, ocr } : text)
   const duration = result.data?.ms != null ? recordTiming(timing, result.data) : ''
   d.sending = false
   if (d !== live) return
@@ -43,7 +44,8 @@ async function desktopSubmit(command) {
     timing.lookup = result.data.ms
     return d.decision.begin({ ...result.data, goal: initial, timing })
   }
-  if (result.data.state === 'ready') {
+  if (result.data.state === 'ready' || result.data.state === 'ocr') {
+    if (result.data.state === 'ocr' && !d.scope.ocr()) return wing.call('desktop:cancel')
     timing.lookup = result.data.lookup
     if (!d.enabled || initial !== input.value) return wing.call('desktop:cancel')
     if (!d.streaming) {
@@ -302,6 +304,7 @@ async function desktopView(prefill = '') {
       d.streaming = true
       viewport.hidden = false
       d.scope.show()
+      if (d.scope.ocr()) wing.call('desktop:ocr-warm')
       intro.hidden = true
       share.textContent = '停止感知'
       share.classList.add('armed')
@@ -320,7 +323,7 @@ async function desktopView(prefill = '') {
           ms.toFixed(1) +
           ' ms'
       })
-      d.announce('单击选点 · 拖动框选视觉范围 · 绿色框仅标示变化')
+      d.announce('拖动框选文字 · 系统控件未命中时可用本机 OCR 定位')
     } catch {
       if (live !== d || revision !== epoch) return
       stop()

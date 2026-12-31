@@ -9,7 +9,10 @@
     "start": "electron .",
     "test": "node --test",
     "smoke": "electron . --smoke",
-    "pack": "node scripts/pack.mjs"
+    "pack": "node scripts/pack.mjs",
+    "check:secrets": "node scripts/check-secrets.cjs",
+    "pretest": "npm run check:secrets",
+    "prepack": "npm run check:secrets"
   },
   "engines": {
     "node": ">=22.16.0"

@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: npm run check:secrets
       - run: npm ci
       - run: npm test
       - name: Desktop smoke test

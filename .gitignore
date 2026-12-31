@@ -6,3 +6,24 @@ coverage/
 .env.*
 !.env.example
 *.log
+
+# Local credentials, private signing material and app data
+.npmrc
+.netrc
+.pypirc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+id_rsa
+id_ed25519
+id_ecdsa
+secrets/
+secrets.*
+credentials.*
+service-account*.json
+sessions.json
+sessions.json.tmp

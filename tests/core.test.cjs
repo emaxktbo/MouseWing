@@ -71,7 +71,11 @@ test('retention, opt out, clear history and setting validation', (t) => {
   assert.equal(new Store(file).current.entries.length, 0)
   assert.throws(() => store.change('setting', { key: 'theme', value: 'other' }))
   assert.throws(() => store.change('switch', 'missing'))
-  assert.equal(store.data.settings.theme, 'system')
+  assert.equal(store.data.settings.theme, 'light')
+  for (const value of ['dark', 'system', 'light']) {
+    store.change('setting', { key: 'theme', value })
+    assert.equal(new Store(file).data.settings.theme, value)
+  }
 })
 
 test('invalid files are preserved', (t) => {

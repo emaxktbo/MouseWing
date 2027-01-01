@@ -53,7 +53,10 @@ new ResizeObserver(() =>
 
 function display(next = '') {
   if (page === 'desktop') closeDesktop()
-  if (page === 'provider' && $('#provider-key')) $('#provider-key').value = ''
+  if (page === 'provider')
+    panel.querySelectorAll('input[type=password]').forEach((c) => {
+      c.value = ''
+    })
   page = next
   panel.replaceChildren()
   panel.hidden = !next
@@ -298,7 +301,22 @@ function settingsView() {
     panel.append(row)
   }
   const mod = data.mac ? '⌘' : 'Ctrl'
-  choice('外观', 'theme', { system: '跟随系统', light: '浅色', dark: '深色' })
+  const appearance = el('div', 'choice')
+  const themes = el('div', 'segments')
+  for (const [key, label] of [
+    ['light', '白色'],
+    ['dark', '黑色'],
+    ['system', '跟随系统'],
+  ]) {
+    const item = button(label, async () => {
+      if (await update('setting', { key: 'theme', value: key })) settingsView()
+    })
+    item.dataset.theme = key
+    item.setAttribute('aria-pressed', key === data.settings.theme)
+    themes.append(item)
+  }
+  appearance.append(el('span', '', '外观'), themes)
+  panel.append(appearance)
   choice(
     '全局唤起',
     'shortcut',
@@ -317,16 +335,22 @@ function settingsView() {
   const row = el('div', 'choice')
   const name = el('span', '', '模型服务')
   const info = data.provider
-  name.append(
-    el(
-      'small',
-      '',
-      info.warning ||
-        (info.url
-          ? (info.model || info.text) + ' · ' + new URL(info.url).host
-          : '配置 API 地址、Key 和模型，测试连接及延迟'),
-    ),
-  )
+  for (const [role, label] of [
+    ['vision', '视觉'],
+    ['chat', '问答'],
+  ]) {
+    const profile = info[role]
+    name.append(
+      el(
+        'small',
+        '',
+        label +
+          ' · ' +
+          (profile.warning ||
+            (profile.url ? profile.model + ' · ' + new URL(profile.url).host : '未配置')),
+      ),
+    )
+  }
   row.append(
     name,
     button('API 设置', () => providerView(), null, 'soft configure'),

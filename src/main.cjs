@@ -122,15 +122,13 @@ function handle(event, action, value) {
   if (event.sender !== win.webContents || event.senderFrame.url !== pathToFileURL(page).href)
     throw Error('拒绝未知页面')
   if (action === 'desktop:input' || action === 'run' || action === 'rename') {
-    const credential = provider.vision()?.key || provider.chat()?.key
     const text =
       action === 'rename'
         ? value?.name
         : action === 'desktop:input' && typeof value === 'object'
           ? value?.text
           : value
-    if (credential?.length >= 8 && typeof text === 'string' && text.includes(credential))
-      throw Error('请勿在指令或历史中输入 API Key')
+    if (provider.containsKey(text)) throw Error('请勿在指令或历史中输入 API Key')
   }
   if (typeof action === 'string' && action.startsWith('desktop:'))
     return desktopControl.handle(action, value)
@@ -151,18 +149,44 @@ function handle(event, action, value) {
     return
   }
   if (pending) throw Error('请先停止当前任务')
-  if (['provider:save', 'provider:clear', 'provider:test', 'provider:measure'].includes(action)) {
+  if (
+    [
+      'provider:save',
+      'provider:clear',
+      'provider:test',
+      'provider:measure',
+      'provider:models',
+    ].includes(action)
+  ) {
     const controller = (pending = new AbortController())
     return (async () => {
       if (action === 'provider:save' || action === 'provider:clear') {
         if (action === 'provider:save') await provider.save(value)
-        else await provider.clear()
-        const vision = provider.vision()
-        desktopControl.setVision(vision)
-        if (action === 'provider:save' && vision?.preheat) vision.channel.warm()
+        else await provider.clear(value.role)
+        const applied = value.role === 'vision' ? provider.vision() : provider.chat()
+        if (value.role === 'vision') desktopControl.setVision(applied)
+        if (action === 'provider:save' && applied?.preheat) applied.channel.warm()
         return provider.status()
       }
+      if (action === 'provider:models') return provider.models(value, controller.signal)
       const options = provider.probe(value)
+      if (value.role === 'chat') {
+        if (action === 'provider:measure') throw Error('问答服务不支持移鼠测试')
+        const start = performance.now()
+        try {
+          await chat(
+            options,
+            'Reply with OK.',
+            [],
+            AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+            () => {},
+          )
+        } catch (error) {
+          if (controller.signal.aborted) throw Error('已取消')
+          throw error
+        }
+        return { ms: performance.now() - start }
+      }
       const move =
         action === 'provider:measure' ? desktopControl.prepareMove(controller.signal) : null
       const result = await require('./vision.cjs').probe(

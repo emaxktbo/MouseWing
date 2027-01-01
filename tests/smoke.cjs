@@ -52,7 +52,7 @@ module.exports = async (win, fixture) => {
   await js(
     "$('#provider-url').value=" +
       JSON.stringify(fixture.endpoint) +
-      ";$('#provider-model').value='Vision';$('#provider-text').value='Text'",
+      ";$('#provider-model').value='Vision'",
   )
   await click('#provider-temporary')
   await capture('provider')
@@ -60,18 +60,23 @@ module.exports = async (win, fixture) => {
   await waitFor("!busy && $('.provider-status').textContent.includes('401')")
   await js("$('#provider-key').value=crypto.randomUUID();void 0")
   assert.ok(await js("$('#provider-key').type==='password'"))
+  await js("$('#provider-model').value=''")
+  await click('.fetch-models')
+  await waitFor("!busy && !$('.model-options').hidden")
+  await js("$('.model-options').value='Vision';$('.model-options').onchange()")
+  assert.equal(await js("$('#provider-model').value"), 'Vision')
   await click('.probe')
   await waitFor("!busy && panel.textContent.includes('定位正确')")
   assert.equal(fixture.frames.length, 1)
   assert.equal(fixture.frames.pop().goal, '点击绿色矩形的中心')
   assert.equal(fixture.events.length, 0)
-  assert.equal(await js('data.provider.hasKey'), undefined)
+  assert.equal(await js('data.provider.vision.hasKey'), undefined)
   assert.ok(await js("$('#provider-preheat').checked"))
   const beforeSave = { ...fixture.network }
   await click('.primary-save')
-  await waitFor("!busy && data.provider.hasKey && $('#provider-key').value===''")
-  assert.equal(await js('data.provider.source'), 'session')
-  assert.ok(await js("!('key' in data.provider)"))
+  await waitFor("!busy && data.provider.vision.hasKey && $('#provider-key').value===''")
+  assert.equal(await js('data.provider.vision.source'), 'session')
+  assert.ok(await js("!('key' in data.provider.vision)"))
   await sleep(150)
   assert.equal(fixture.network.connections, beforeSave.connections + 1)
   assert.equal(fixture.network.requests, beforeSave.requests)
@@ -99,8 +104,33 @@ module.exports = async (win, fixture) => {
   await js("$('#provider-url').value='https://example.invalid/v1'")
   await click('.probe')
   await waitFor("!busy && $('.provider-status').textContent.includes('地址已更换')")
+  await click('[data-provider=chat]')
+  await js(
+    "$('#chat-url').value=" +
+      JSON.stringify(fixture.endpoint + 'qa') +
+      ";$('#chat-key').value=crypto.randomUUID();void 0",
+  )
+  await click('#chat-temporary')
+  await click('.service:not([hidden]) .fetch-models')
+  await waitFor("!busy && !$('.service:not([hidden]) select').hidden")
+  await js("const opts=$('.service:not([hidden]) select');opts.value='Text';opts.onchange()")
+  assert.equal(await js("$('#chat-model').value"), 'Text')
+  await click('.service:not([hidden]) .probe')
+  await waitFor("!busy && panel.textContent.includes('问答连接成功')")
+  await click('.service:not([hidden]) .primary-save')
+  await waitFor("!busy && data.provider.chat.hasKey && !$('#chat-key').value")
+  assert.equal(await js('data.provider.vision.model'), 'Vision')
+  await click('.service:not([hidden]) .fetch-models')
+  await waitFor("!busy && !$('.service:not([hidden]) select').hidden")
+  await capture('models')
+  await click('.service:not([hidden]) .edit-model')
+  assert.ok(await js("!$('#chat-model').hidden && $('#chat-model').value==='Text'"))
   await js('settingsView()')
-  await js("$('select').value='dark'; $('select').onchange()")
+  await click('[data-theme=dark]')
+  await waitFor("document.documentElement.classList.contains('dark')")
+  await click('[data-theme=light]')
+  await waitFor("!document.documentElement.classList.contains('dark')")
+  await click('[data-theme=dark]')
   await waitFor("document.documentElement.classList.contains('dark')")
   await click('[aria-label=保存历史记录]')
   await waitFor('!data.settings.record')
@@ -556,8 +586,8 @@ module.exports = async (win, fixture) => {
   await js("update('setting',{key:'record',value:false})")
   await js('providerView()')
   await click('.provider-options .danger')
-  await click('.footer .danger')
-  await waitFor("page==='provider'&&!data.provider.url")
+  await click('.provider-options .danger')
+  await waitFor("page==='provider'&&!data.provider.vision.url&&data.provider.chat.url")
   fixture.controls.answer = 'OK 9000001 7 48 90 336 44 2 0'
   const before = fixture.frames.length
   await js("desktopView('点击搜索框')")

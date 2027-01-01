@@ -14,7 +14,7 @@ function initial() {
     version: 1,
     active: first.id,
     sessions: [first],
-    settings: { theme: 'system', shortcut: preferences.shortcut[0], record: true, top: true },
+    settings: { theme: 'light', shortcut: preferences.shortcut[0], record: true, top: true },
   }
 }
 

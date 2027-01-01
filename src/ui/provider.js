@@ -34,35 +34,59 @@ function recordTiming(timing, result) {
   return lastTiming
 }
 
-function providerView(message = '') {
+function providerView() {
   display('provider')
-  const saved = data.provider
+  const tabs = el('div', 'segments')
+  heading(
+    '模型服务',
+    tabs,
+    button('返回设置', () => settingsView()),
+  )
+  const forms = new Map()
+  for (const [role, title] of [
+    ['vision', '视觉模型'],
+    ['chat', '问答模型'],
+  ]) {
+    const tab = button(title, () => choose(role))
+    tab.dataset.provider = role
+    const form = el('div', 'service')
+    forms.set(role, { tab, form })
+    tabs.append(tab)
+    panel.append(form)
+    providerForm(form, role)
+  }
+  function choose(role) {
+    for (const [id, { tab, form }] of forms) {
+      tab.setAttribute('aria-pressed', id === role)
+      form.hidden = id !== role
+    }
+    const { form } = forms.get(role)
+    if (!form.querySelector('input').value) form.querySelector('input').focus()
+  }
+  choose('vision')
+}
+
+function providerForm(form, role, message = '') {
+  const vision = role === 'vision'
+  const saved = data.provider[role]
   const mode = { env: '环境变量', disk: '已保存', session: '仅本次' }[saved.source] || '未配置'
-  const back = button('返回设置', () => settingsView())
-  heading('模型服务 · ' + mode, back)
+  const prefix = vision ? 'provider-' : 'chat-'
+  form.replaceChildren()
   const box = el('div', 'provider')
   function field(name, label, placeholder, initial = '', type = 'text') {
-    const row = el('label', 'provider-field')
+    const row = el('div', 'provider-field')
     const control = el('input')
-    control.id = 'provider-' + name
+    control.id = prefix + name
+    const caption = el('label', '', label)
+    caption.htmlFor = control.id
     control.type = type
     control.autocomplete = 'off'
     control.spellcheck = false
     control.maxLength = type === 'password' ? 4096 : name === 'url' ? 2048 : 200
     control.placeholder = placeholder
     control.value = initial
-    row.append(el('span', '', label), control)
+    row.append(caption, control)
     box.append(row)
-    return control
-  }
-  function option(name, label, on) {
-    const row = el('label')
-    const control = el('input')
-    control.type = 'checkbox'
-    control.id = 'provider-' + name
-    control.checked = !!on
-    row.append(control, document.createTextNode(label))
-    flags.append(row)
     return control
   }
   const url = field('url', 'API 地址', 'https://…/v1 或完整的 /chat/completions 地址', saved.url)
@@ -73,14 +97,43 @@ function providerView(message = '') {
     '',
     'password',
   )
-  const model = field('model', '视觉模型', '支持图像输入的模型 ID', saved.model)
-  const text = field(
-    'text',
-    '问答模型',
-    '留空使用视觉模型',
-    saved.text === saved.model ? '' : saved.text,
+  const model = field(
+    'model',
+    '模型 ID',
+    vision ? '获取模型或输入支持图像的模型 ID' : '获取模型或输入问答模型 ID',
+    saved.model,
   )
+  const models = el('select', 'model-options')
+  models.setAttribute('aria-label', vision ? '选择视觉模型' : '选择问答模型')
+  models.hidden = true
+  const edit = button(
+    '手动输入',
+    () => {
+      manual()
+      model.focus()
+    },
+    null,
+    'edit-model',
+  )
+  edit.hidden = true
+  function manual() {
+    models.hidden = edit.hidden = true
+    model.hidden = false
+    fetch.textContent = '获取模型'
+  }
+  const fetch = button('获取模型', () => request('models'), null, 'soft fetch-models')
+  model.parentElement.append(models, edit, fetch)
   const flags = el('div', 'provider-options')
+  function option(name, label, on) {
+    const row = el('label')
+    const control = el('input')
+    control.type = 'checkbox'
+    control.id = prefix + name
+    control.checked = !!on
+    row.append(control, document.createTextNode(label))
+    flags.append(row)
+    return control
+  }
   const withoutKey = option('anonymous', '无 Key', false)
   const temporary = option(
     'temporary',
@@ -88,93 +141,166 @@ function providerView(message = '') {
     saved.source === 'session' || saved.source === 'env',
   )
   const preheat = option('preheat', '预热连接', saved.preheat !== false)
-  preheat.title = '应用配置或准备视觉任务时提前建立连接，不发送 Key、画面或指令。'
-  withoutKey.onchange = () => {
-    key.value = ''
-    key.disabled = withoutKey.checked
-  }
+  preheat.title = '提前建立连接，不发送 Key、画面或指令。'
   const status = el(
     'div',
     'provider-status',
-    message || saved.warning || '兼容 Chat Completions · 默认使用系统加密保存 Key',
+    message ||
+      saved.warning ||
+      mode + ' · ' + (vision ? '用于识别屏幕和操作电脑' : '用于 /ask 问答，不接收屏幕画面'),
   )
   status.setAttribute('role', 'status')
-  box.oninput = (event) => {
-    if (event.target === url && key.value) key.value = ''
+  function invalidate() {
+    models.replaceChildren()
+    manual()
     status.classList.remove('danger')
-    status.textContent =
-      event.target === url
-        ? '核对地址后再填写 Key · 更换地址不会沿用旧 Key'
-        : '尚未保存 · 可先测试当前填写的参数'
+    status.textContent = '配置已更改 · 可重新获取模型或手动填写 ID'
+  }
+  withoutKey.onchange = () => {
+    key.value = ''
+    key.disabled = withoutKey.checked
+    invalidate()
+  }
+  key.oninput = invalidate
+  url.oninput = () => {
+    key.value = ''
+    invalidate()
+    status.textContent = '核对地址后再填写 Key · 更换地址不会沿用旧 Key'
+  }
+  models.onchange = () => {
+    if (!models.value) return
+    model.value = models.value
+    model.oninput()
+  }
+  model.oninput = () => {
+    models.value = model.value
+    status.classList.remove('danger')
+    status.textContent = '尚未保存 · 可先测试，再保存并应用'
   }
   const actions = el('div', 'provider-actions')
-  const test = button('测试连接', () => request('test'), null, 'soft probe')
-  const move = button('实测移鼠', () => request('measure'), null, 'soft measure')
-  const save = button('保存并应用', () => request('save'), null, 'primary-save')
-  const clear = button(
-    '清除配置',
-    () =>
-      confirmAction(
-        '移除本机配置和 Key？如有环境变量将恢复使用。',
-        () => request('clear'),
-        () => providerView(),
-      ),
-    null,
-    'danger',
+  actions.append(button('测试连接', () => request('test'), null, 'soft probe'))
+  if (vision) actions.append(button('实测移鼠', () => request('measure'), null, 'soft measure'))
+  actions.append(
+    button(vision ? '保存视觉设置' : '保存问答设置', () => request('save'), null, 'primary-save'),
   )
-  if (saved.source === 'disk' || saved.source === 'session' || saved.warning) flags.append(clear)
-  actions.append(test, move, save)
-  const hint = el(
-    'div',
-    'muted',
-    '预热仅建连。测试会发送合成图，可能计费。实测会移鼠至面板中心，不点击。',
+  if (saved.source === 'disk' || saved.source === 'session' || saved.warning) {
+    const clear = button(
+      '清除配置',
+      () => {
+        if (clear.dataset.confirm) return request('clear')
+        clear.dataset.confirm = 'true'
+        clear.textContent = '确认清除'
+        status.textContent = '仅移除此服务的本机配置和 Key，恢复可用的环境变量。'
+        clear.onblur = () => {
+          delete clear.dataset.confirm
+          clear.textContent = '清除配置'
+        }
+      },
+      null,
+      'danger',
+    )
+    flags.append(clear)
+  }
+  form.append(
+    box,
+    flags,
+    el(
+      'div',
+      'muted',
+      vision
+        ? '测试会发送合成图，可能计费。实测会移鼠至面板中心，不点击。'
+        : '测试只发送一条简短的文本请求，可能计费，不携带会话历史。',
+    ),
+    actions,
+    status,
   )
-  panel.append(box, flags, hint, actions, status)
   async function request(action) {
     if (busy) return
-    const clearAll = action === 'clear'
-    const testing = action === 'test' || action === 'measure'
-    const start = performance.now()
-    const value = clearAll
-      ? undefined
-      : {
-          url: url.value,
-          model: model.value,
-          text: text.value,
-          key: key.value,
-          temporary: temporary.checked,
-          withoutKey: withoutKey.checked,
-          preheat: preheat.checked,
-        }
-    const controls = Array.from(panel.querySelectorAll('input,button')).filter((c) => !c.disabled)
+    const value =
+      action === 'clear'
+        ? { role }
+        : {
+            role,
+            url: url.value,
+            model: model.value,
+            key: key.value,
+            temporary: temporary.checked,
+            withoutKey: withoutKey.checked,
+            preheat: preheat.checked,
+          }
+    const controls = Array.from(panel.querySelectorAll('input,button,select')).filter(
+      (c) => !c.disabled,
+    )
     for (const item of controls) item.disabled = true
     working(true)
+    const start = performance.now()
     status.classList.remove('danger')
-    status.textContent = testing ? '正在测试，保持鼠标不动 · Esc 停止' : '正在应用配置…'
+    status.textContent =
+      action === 'models'
+        ? '正在获取可用模型 · Esc 取消'
+        : action === 'measure'
+          ? '正在测试，保持鼠标不动 · Esc 停止'
+          : action === 'test'
+            ? '正在测试连接 · Esc 停止'
+            : '正在应用配置…'
     const response = await wing.call('provider:' + action, value)
     const total = performance.now() - start
-    if (value) value.key = ''
+    value.key = ''
     working(false)
     for (const item of controls) item.disabled = false
-    if (!response.error && !testing) data.provider = response.data
-    if (clearAll) return providerView(response.error || '本机配置已清除')
-    if (!box.isConnected) return
+    const saving = action === 'clear' || action === 'save'
+    if (!response.error && saving) data.provider = response.data
+    if (!form.isConnected) return
     if (response.error) {
+      if (action === 'models') invalidate()
+      status.classList.add('danger')
       status.textContent =
         response.error +
         (/HTTP 401|HTTP 403/.test(response.error)
           ? ' · 请检查 Key 和权限'
           : /HTTP 404/.test(response.error)
-            ? ' · 请检查地址和模型 ID'
+            ? action === 'models'
+              ? ' · 服务可能不提供列表，可手动填写 ID'
+              : ' · 请检查地址和模型 ID'
             : '')
-      status.classList.add('danger')
       return
     }
-    if (!testing) {
+    if (saving) {
       key.value = ''
-      return providerView(
-        temporary.checked ? '已应用 · 退出后恢复之前的配置' : '已保存并应用 · 无需重启',
+      return providerForm(
+        form,
+        role,
+        action === 'clear'
+          ? '此服务的本机配置已清除'
+          : temporary.checked
+            ? '已应用 · 退出后恢复之前的配置'
+            : '已保存并应用 · 无需重启',
       )
+    }
+    if (action === 'models') {
+      const placeholder = new Option('请选择模型（' + response.data.length + '）', '')
+      placeholder.disabled = true
+      const options = document.createDocumentFragment()
+      options.append(placeholder)
+      if (model.value && !response.data.includes(model.value))
+        options.append(new Option(model.value + '（手动）', model.value))
+      for (const id of response.data) options.append(new Option(id, id))
+      models.replaceChildren(options)
+      models.value = model.value
+      model.hidden = true
+      models.hidden = edit.hidden = false
+      fetch.textContent = '刷新'
+      models.focus()
+      status.textContent =
+        '已获取 ' +
+        response.data.length +
+        ' 个模型 · ' +
+        (vision ? '请选择支持图像输入的模型' : '选择后保存即可使用')
+      return
+    }
+    if (!vision) {
+      status.textContent = '问答连接成功 · 总计 ' + elapsed(total) + ' ms'
+      return
     }
     const { hit, ms, move, network } = response.data
     status.classList.toggle('danger', !hit)
@@ -192,5 +318,4 @@ function providerView(message = '') {
       elapsed(total) +
       ' ms'
   }
-  if (!saved.url) url.focus()
 }

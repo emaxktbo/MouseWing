@@ -35,7 +35,7 @@ function storage() {
 const sample = () => ({
   url: 'https://example.org/v1',
   model: 'vision',
-  text: 'chat',
+  role: 'vision',
   key: randomUUID(),
 })
 test('normalize provider URLs while rejecting plaintext, embedded authentication and query strings', () => {
@@ -81,25 +81,32 @@ test('settings survive restart, stay out of renderer state, cannot silently forw
     details = sample()
   const p = providers(file, osStore)
   await p.save(details)
+  assert.equal(p.chat(), null)
+  await p.save({ ...details, role: 'chat', model: 'chat' })
   assert.ok(!fs.readFileSync(file, 'utf8').includes(details.key))
   assert.ok(!JSON.stringify(p.status()).includes(details.key))
   const after = providers(file, osStore)
   await after.load()
-  assert.equal(after.status().hasKey, true)
+  assert.equal(after.status().vision.hasKey, true)
   assert.equal(after.vision().model, 'vision')
   assert.equal(after.chat().model, 'chat')
   assert.ok(after.chat().key === details.key)
   const old = after.chat().context
-  await after.save({ ...details, key: '', text: '', model: 'vision-v2' })
-  assert.equal(after.chat().model, 'vision-v2')
+  await after.save({ ...details, key: '', model: 'vision-v2' })
+  assert.equal(after.vision().model, 'vision-v2')
+  assert.equal(after.chat().model, 'chat')
   assert.equal(after.chat().context, old)
   assert.ok(after.vision().key === details.key)
   const changed = { ...details, key: '', url: 'https://example.org/other' }
   assert.throws(() => after.draft(changed), /重新输入/)
   await after.save({ ...changed, withoutKey: true })
-  assert.equal(after.status().hasKey, false)
+  assert.equal(after.status().vision.hasKey, false)
+  assert.equal(after.chat().context, old)
+  await after.clear('vision')
+  assert.ok(after.chat().key === details.key)
+  await after.save({ ...changed, role: 'chat', withoutKey: true })
   assert.notEqual(after.chat().context, old)
-  await after.clear()
+  await after.clear('chat')
   assert.equal(fs.existsSync(file), false)
   assert.equal(after.chat(), null)
 })
@@ -108,11 +115,14 @@ test('mismatched encrypted endpoint disables provider, no silent fallback to env
     api = storage()
   await providers(file, api).save(sample())
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-  saved.url = 'https://other.example/'
+  saved.vision.url = 'https://other.example/'
   fs.writeFileSync(file, JSON.stringify(saved))
-  const p = providers(file, api, { MOUSEWING_CHAT_URL: sample().url, MOUSEWING_MODEL: 'model' })
+  const p = providers(file, api, {
+    MOUSEWING_CHAT_URL: sample().url,
+    MOUSEWING_VISION_MODEL: 'model',
+  })
   await p.load()
-  assert.ok(p.status().warning)
+  assert.ok(p.status().vision.warning)
   assert.equal(p.vision(), null)
   assert.equal(p.chat(), null)
 })
@@ -122,10 +132,10 @@ test('temporary credentials do not overwrite saved settings and failure is atomi
   await p.save({ ...sample(), key: '' })
   const before = fs.readFileSync(file, 'utf8')
   await assert.rejects(p.save(sample()), /系统密钥/)
-  assert.equal(p.status().hasKey, false)
+  assert.equal(p.status().vision.hasKey, false)
   await p.save({ ...sample(), temporary: true })
-  assert.equal(p.status().hasKey, true)
-  assert.equal(p.status().source, 'session')
+  assert.equal(p.status().vision.hasKey, true)
+  assert.equal(p.status().vision.source, 'session')
   assert.equal(fs.readFileSync(file, 'utf8'), before)
 })
 test('environment profile remains available after clearing user overrides', async (t) => {
@@ -135,14 +145,14 @@ test('environment profile remains available after clearing user overrides', asyn
   env.MOUSEWING_API_KEY = cfg.key
   const p = providers(file, storage(), env)
   await p.load()
-  assert.equal(p.status().source, 'env')
+  assert.equal(p.status().vision.source, 'env')
   assert.equal(p.chat(), null)
   await assert.rejects(p.save({ ...cfg, key: '' }), /环境变量/)
   await p.save({ ...cfg, key: '', temporary: true })
   await assert.rejects(p.save({ ...cfg, key: '' }), /环境变量/)
   await p.save({ ...cfg, withoutKey: true })
-  await p.clear()
-  assert.equal(p.status().source, 'env')
+  await p.clear('vision')
+  assert.equal(p.status().vision.source, 'env')
   assert.ok(p.vision().key === cfg.key)
 })
 test('verified movement checks cancellation and detects pointer intervention without clicking', async () => {
@@ -186,8 +196,9 @@ test('preheat preference persists, drafts share only matching connections, and c
   const p = providers(file, storage())
   const opts = { ...sample(), key: '', preheat: false }
   await p.save(opts)
+  await p.save({ ...opts, role: 'chat' })
   await p.load()
-  assert.equal(p.status().preheat, false)
+  assert.equal(p.status().vision.preheat, false)
   const active = p.vision().channel
   assert.equal(p.probe(opts).channel, active)
   assert.equal(p.chat().channel, active)
@@ -195,6 +206,135 @@ test('preheat preference persists, drafts share only matching connections, and c
   assert.equal(p.probe({ ...opts, url: 'https://example.invalid/changed' }).channel, undefined)
   assert.ok(!('channel' in p.status()))
   const url = p.vision().url
-  await p.clear()
+  await p.clear('vision')
+  assert.equal(p.chat().channel, active)
+  await p.clear('chat')
   assert.throws(() => active.post(url), /服务已变更/)
+})
+
+test('legacy shared file migrates both services without writing keys or session-only overrides', async (t) => {
+  const file = sandbox(t),
+    api = storage()
+  const previous = sample()
+  const url = endpoint(previous.url).href
+  const sealed = (await vault(api).seal(JSON.stringify({ url, key: previous.key }))).toString(
+    'base64',
+  )
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ url, model: 'Vision', text: 'Text', context: 'old', sealed }),
+  )
+  const p = providers(file, api)
+  await p.load()
+  assert.equal(p.vision().model, 'Vision')
+  assert.equal(p.chat().model, 'Text')
+  assert.equal(p.chat().context, 'old')
+  assert.ok(p.vision().key === previous.key && p.chat().key === previous.key)
+  const replacement = sample()
+  await p.save({ ...replacement, temporary: true })
+  await p.save({ ...sample(), role: 'chat', url: 'https://example.org/other', model: 'Assistant' })
+  assert.ok(p.vision().key === replacement.key)
+  assert.notEqual(p.chat().context, 'old')
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(previous.key))
+  const fresh = providers(file, api)
+  await fresh.load()
+  assert.ok(fresh.vision().key === previous.key)
+  assert.equal(fresh.chat().model, 'Assistant')
+  assert.ok(fresh.chat().key === p.chat().key)
+  assert.notEqual(fresh.chat().channel, fresh.vision().channel)
+})
+
+test('role-bound keys cannot be swapped even between models at one address', async (t) => {
+  const file = sandbox(t),
+    api = storage()
+  const v = sample(),
+    c = { ...sample(), role: 'chat' }
+  const p = providers(file, api)
+  await p.save(v)
+  await p.save(c)
+  assert.ok(!JSON.stringify(p.status()).includes(c.key))
+  assert.ok(p.containsKey(v.key) && p.containsKey(c.key))
+  assert.throws(() => p.draft({ ...c, model: v.key }), /专用栏/)
+  assert.ok(p.draft({ ...v, key: '' }).key === v.key)
+  assert.ok(p.draft({ ...c, key: '' }).key === c.key)
+  assert.notEqual(p.vision().channel, p.chat().channel)
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+  doc.chat.sealed = doc.vision.sealed
+  fs.writeFileSync(file, JSON.stringify(doc))
+  await p.load()
+  assert.equal(p.chat(), null)
+  assert.ok(p.vision().key === v.key)
+  assert.ok(p.status().chat.warning)
+})
+
+test('model discovery uses only the matching draft credential and path; response metadata is never returned', async (t) => {
+  const http = require('node:http')
+  const v = sample(),
+    c = { ...sample(), role: 'chat' }
+  const seen = []
+  const server = http.createServer((req, res) => {
+    const auth = req.headers.authorization
+    seen.push([
+      req.method,
+      req.url,
+      auth === 'Bearer ' + v.key
+        ? 'vision'
+        : auth === 'Bearer ' + c.key
+          ? 'chat'
+          : auth
+            ? 'other'
+            : 'none',
+    ])
+    if (req.url === '/redirect/models') {
+      res.writeHead(302, { location: '/v1/models' })
+      return res.end()
+    }
+    if (req.url === '/empty/models') return res.end('{"data":[]}')
+    if (req.url === '/malformed/models') return res.end(v.key)
+    if (req.url === '/oversize/models') return res.end(' '.repeat(2097153))
+    if (req.url === '/slow/models') return
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'B' },
+          { id: 'A', owner: v.key },
+          { id: 'B' },
+          null,
+          { id: 22 },
+          { id: 'bad\n' },
+          { id: v.key },
+          { id: c.key },
+        ],
+      }),
+    )
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const base = 'http://127.0.0.1:' + server.address().port
+  const p = providers(sandbox(t), storage())
+  await p.save({ ...v, url: base })
+  await p.save({ ...c, url: base + '/other/chat/completions' })
+  const controller = new AbortController()
+  const list = (role, url, extra = {}) =>
+    p.models({ role, url, key: '', ...extra }, controller.signal)
+  assert.deepEqual(await list('vision', base), ['A', 'B'])
+  assert.deepEqual(await list('chat', base + '/other/'), ['A', 'B'])
+  await list('chat', base, { withoutKey: true })
+  assert.throws(() => list('chat', base), /地址已更换/)
+  assert.deepEqual(seen, [
+    ['GET', '/v1/models', 'vision'],
+    ['GET', '/other/models', 'chat'],
+    ['GET', '/v1/models', 'none'],
+  ])
+  await assert.rejects(list('vision', base + '/redirect', { key: v.key }), /302/)
+  assert.equal(seen.length, 4)
+  await assert.rejects(
+    list('chat', base + '/malformed', { key: c.key }),
+    (e) => !e.message.includes(v.key),
+  )
+  await assert.rejects(list('vision', base + '/empty', { withoutKey: true }), /未找到/)
+  await assert.rejects(list('vision', base + '/oversize', { withoutKey: true }), /过大/)
+  const request = list('vision', base + '/slow', { withoutKey: true })
+  controller.abort()
+  await assert.rejects(request, /取消/)
 })

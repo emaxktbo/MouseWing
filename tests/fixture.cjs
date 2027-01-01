@@ -35,8 +35,17 @@ module.exports = (BrowserWindow) => {
     network.requests++
     let raw = ''
     for await (const chunk of req) raw += chunk
+    const chat = req.url.startsWith('/qa/')
+    if (!req.headers.authorization?.startsWith('Bearer ')) {
+      res.writeHead(401)
+      return res.end()
+    }
+    if (req.method === 'GET' && req.url === (chat ? '/qa/models' : '/v1/models')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ data: [{ id: chat ? 'Text' : 'Vision' }, { id: 'Other' }] }))
+    }
     const { messages, model } = JSON.parse(raw)
-    if (!req.headers.authorization?.startsWith('Bearer ') || req.url !== '/v1/chat/completions') {
+    if (req.url !== (model === 'Text' ? '/qa/chat/completions' : '/v1/chat/completions')) {
       res.writeHead(401)
       return res.end()
     }

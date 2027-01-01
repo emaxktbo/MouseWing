@@ -26,10 +26,9 @@ function modelId(raw) {
 function fields(value) {
   const url = endpoint(value.url)
   const model = modelId(value.model)
-  const text = value.text?.trim() ? modelId(value.text) : model
-  if (/(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test([url.href, model, text].join(' ')))
+  if (/(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test([url.href, model].join(' ')))
     throw Error('请只在 Key 栏中填写密钥')
-  return { url, model, text, preheat: value.preheat !== false }
+  return { url, model, preheat: value.preheat !== false }
 }
 
 function vault(storage, platform = process.platform) {
@@ -58,65 +57,100 @@ function vault(storage, platform = process.platform) {
   return { seal: (plain) => use(true, plain), open: (bytes) => use(false, bytes) }
 }
 
+const roles = ['vision', 'chat']
+function checkRole(role) {
+  if (!roles.includes(role)) throw Error('未知模型用途')
+  return role
+}
+
 function providers(file, storage, env = {}) {
   const secure = vault(storage)
-  let current, warning
-  function apply(next) {
-    current?.channel.close()
-    current = next ? { ...next, channel: channel(next.url) } : null
+  const active = {},
+    warning = {}
+  let disk = {}
+  function apply(role, next) {
+    const other = active[role === 'vision' ? 'chat' : 'vision']
+    const old = active[role]
+    if (old && old.channel !== other?.channel) old.channel.close()
+    const shared =
+      next && other && other.url.href === next.url.href && (other.key || '') === (next.key || '')
+    active[role] = next ? { ...next, channel: shared ? other.channel : channel(next.url) } : null
+    warning[role] = ''
   }
-  function defaults() {
-    apply(null)
-    warning = ''
+  function defaults(role) {
+    apply(role, null)
+    const model = role === 'vision' ? env.MOUSEWING_VISION_MODEL : env.MOUSEWING_MODEL
+    if (!env.MOUSEWING_CHAT_URL || !model) return
     try {
-      if (!env.MOUSEWING_CHAT_URL || !(env.MOUSEWING_VISION_MODEL || env.MOUSEWING_MODEL)) return
-      const base = fields({
-        url: env.MOUSEWING_CHAT_URL,
-        model: env.MOUSEWING_VISION_MODEL || env.MOUSEWING_MODEL,
-        text: env.MOUSEWING_MODEL,
-      })
-      apply({
+      const base = fields({ url: env.MOUSEWING_CHAT_URL, model })
+      apply(role, {
         ...base,
-        model: env.MOUSEWING_VISION_MODEL || '',
-        text: env.MOUSEWING_MODEL || '',
         key: env.MOUSEWING_API_KEY,
+        environmentKey: !!env.MOUSEWING_API_KEY,
         context: createHash('sha256').update(base.url.href).digest('hex'),
         source: 'env',
-        environmentKey: !!env.MOUSEWING_API_KEY,
         preheat: env.MOUSEWING_PREHEAT !== '0',
       })
     } catch {
-      warning = '环境变量配置无效，请重新填写'
+      warning[role] = '环境变量配置无效，请重新填写'
     }
   }
   async function load() {
-    let contents
+    disk = {}
+    for (const role of roles) apply(role, null)
     try {
-      contents = await fs.readFile(file, 'utf8')
-    } catch (e) {
-      if (e.code === 'ENOENT') return defaults()
-      warning = '无法读取模型配置，请检查目录权限'
-      return
-    }
-    apply(null)
-    try {
-      const saved = JSON.parse(contents)
-      const base = fields(saved)
-      let key
-      if (saved.sealed) {
-        const plain = JSON.parse(await secure.open(Buffer.from(saved.sealed, 'base64')))
-        if (plain.url !== base.url.href || !plain.key || typeof plain.key !== 'string')
-          throw Error()
-        key = plain.key
+      const saved = JSON.parse(await fs.readFile(file, 'utf8'))
+      if (saved.version === 2) {
+        for (const role of roles) if (saved[role] != null) disk[role] = saved[role]
+      } else {
+        // Old versions used a single endpoint and encrypted credential.
+        const { url, model, text, preheat, context, sealed } = saved
+        disk.vision = { url, model, preheat, context, sealed }
+        disk.chat = { ...disk.vision, model: text || model }
       }
-      apply({ ...base, key, context: saved.context || randomUUID(), source: 'disk' })
-      warning = ''
-    } catch {
-      warning = '无法解锁已存配置，已停用模型。请解锁后重启或重新填写。'
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        for (const role of roles) warning[role] = '无法读取模型配置，请检查文件和目录权限'
+        return
+      }
+    }
+    for (const role of roles) {
+      const saved = disk[role]
+      if (saved === undefined) {
+        defaults(role)
+        continue
+      }
+      try {
+        const base = fields(saved)
+        let key
+        if (saved.sealed) {
+          const plain = JSON.parse(await secure.open(Buffer.from(saved.sealed, 'base64')))
+          if (
+            plain.url !== base.url.href ||
+            (plain.role !== undefined && plain.role !== role) ||
+            !plain.key ||
+            typeof plain.key !== 'string'
+          )
+            throw Error()
+          key = plain.key
+        }
+        apply(role, { ...base, key, context: saved.context || randomUUID(), source: 'disk' })
+      } catch {
+        warning[role] = '无法解锁已存配置，已停用此服务。请解锁后重启或重新填写。'
+      }
     }
   }
-  function draft(value) {
-    const base = fields(value)
+  function containsKey(text, extra) {
+    return (
+      typeof text === 'string' &&
+      [extra, ...roles.map((role) => active[role]?.key)].some(
+        (k) => k?.length >= 8 && text.includes(k),
+      )
+    )
+  }
+  function draft(value, listing = false) {
+    const current = active[checkRole(value.role)]
+    const base = fields(listing ? { ...value, model: 'list' } : value)
     if (
       typeof value.key !== 'string' ||
       value.key.length > 4096 ||
@@ -130,63 +164,77 @@ function providers(file, storage, env = {}) {
         throw Error('地址已更换，请重新输入 Key 或选择「无 Key」')
       key = current.key
     }
-    if (
-      [key, current?.key].some(
-        (k) =>
-          k &&
-          k.length >= 8 &&
-          [base.url.href, base.text, base.model].some((field) => field.includes(k)),
-      )
-    )
+    if (containsKey(base.url.href, key) || containsKey(base.model, key))
       throw Error('Key 只能填写在专用栏中')
     return { ...base, key, environmentKey: !!(key && !value.key.trim() && current?.environmentKey) }
   }
+  async function persist(role, entry) {
+    const next = { ...disk }
+    if (entry) next[role] = entry
+    else delete next[role]
+    const tmp = file + '.tmp'
+    try {
+      if (!Object.keys(next).length) await fs.rm(file, { force: true })
+      else {
+        await fs.writeFile(tmp, JSON.stringify({ version: 2, ...next }), {
+          mode: 0o600,
+          flag: 'wx',
+        })
+        await fs.rename(tmp, file)
+      }
+      disk = next
+    } catch {
+      await fs.rm(tmp, { force: true }).catch(() => {})
+      throw Error('保存失败，请检查目录权限或选择「仅本次」')
+    }
+  }
   async function save(value) {
     const base = draft(value)
+    const { role } = value
+    const current = active[role]
     base.context =
       current?.url.href === base.url.href && (current.key || '') === base.key
         ? current.context
         : randomUUID()
-    let source = 'session'
     if (!value.temporary) {
       if (base.environmentKey)
         throw Error('环境变量中的 Key 不会复制到磁盘。请重新输入或选「仅本次」')
       const saved = {
         url: base.url.href,
         model: base.model,
-        text: base.text,
         context: base.context,
         preheat: base.preheat,
       }
       if (base.key) {
-        const sealed = await secure.seal(JSON.stringify({ url: saved.url, key: base.key }))
+        const sealed = await secure.seal(JSON.stringify({ role, url: saved.url, key: base.key }))
         saved.sealed = sealed.toString('base64')
       }
-      const tmp = file + '.tmp'
-      try {
-        await fs.writeFile(tmp, JSON.stringify(saved), { mode: 0o600, flag: 'wx' })
-        await fs.rename(tmp, file)
-      } catch {
-        await fs.rm(tmp, { force: true }).catch(() => {})
-        throw Error('保存失败，请检查目录权限或选择「仅本次」')
-      }
-      source = 'disk'
+      await persist(role, saved)
     }
-    apply({ ...base, source })
-    warning = ''
+    apply(role, { ...base, source: value.temporary ? 'session' : 'disk' })
   }
   function status() {
-    if (!current) return { warning }
-    const { url, model, text, key, source } = current
-    return { url: url.href, model, text, hasKey: !!key, source, preheat: current.preheat }
+    return Object.fromEntries(
+      roles.map((role) => {
+        const p = active[role]
+        return [
+          role,
+          p
+            ? {
+                url: p.url.href,
+                model: p.model,
+                hasKey: !!p.key,
+                source: p.source,
+                preheat: p.preheat,
+              }
+            : { warning: warning[role] },
+        ]
+      }),
+    )
   }
-  async function clear() {
-    try {
-      await fs.rm(file, { force: true })
-    } catch {
-      throw Error('无法移除本机配置')
-    }
-    defaults()
+  async function clear(role) {
+    await persist(checkRole(role), null)
+    defaults(role)
   }
   return {
     load,
@@ -194,15 +242,77 @@ function providers(file, storage, env = {}) {
     draft,
     status,
     clear,
-    close: () => apply(null),
+    containsKey,
+    close: () => roles.forEach((role) => apply(role, null)),
     probe(value) {
       const options = draft(value)
+      const current = active[value.role]
       if (current?.url.href === options.url.href && (current.key || '') === options.key)
         options.channel = current.channel
       return options
     },
-    vision: () => (current?.model ? current : null),
-    chat: () => (current?.text ? { ...current, model: current.text } : null),
+    models(value, signal) {
+      const options = draft(value, true)
+      return listModels(options, signal, (id) => containsKey(id, options.key))
+    },
+    vision: () => active.vision || null,
+    chat: () => active.chat || null,
+  }
+}
+
+// Derive only the sibling Models route. No redirects, model downloads or
+// forwarding of arbitrary provider response fields to the renderer.
+async function listModels(options, cancel, sensitive) {
+  const target = new URL(options.url)
+  target.pathname = target.pathname.replace(/\/chat\/completions$/, '/models')
+  const client = target.protocol === 'https:' ? require('node:https') : require('node:http')
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(10000)])
+  const headers = { Accept: 'application/json', 'Accept-Encoding': 'identity' }
+  if (options.key) headers.Authorization = 'Bearer ' + options.key
+  let response
+  try {
+    signal.throwIfAborted()
+    response = await new Promise((resolve, reject) => {
+      client.get(target, { headers, signal, agent: false }, resolve).once('error', reject)
+    })
+    if (response.statusCode !== 200) throw Error('获取模型失败 · HTTP ' + response.statusCode)
+    const chunks = []
+    let size = 0
+    for await (const chunk of response) {
+      size += chunk.length
+      if (size > 2097152) throw Error('模型列表过大，请手动填写模型 ID')
+      chunks.push(chunk)
+    }
+    signal.throwIfAborted()
+    const { data } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!Array.isArray(data)) throw Error()
+    const ids = new Set()
+    for (const row of data) {
+      const id = row?.id
+      if (
+        typeof id !== 'string' ||
+        !id.trim() ||
+        id.length > 200 ||
+        /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test(id) ||
+        sensitive(id) ||
+        (options.key && id.includes(options.key))
+      )
+        continue
+      ids.add(id.trim())
+    }
+    if (!ids.size) throw Error('未找到可用模型，请手动填写模型 ID')
+    return [...ids].sort()
+  } catch (err) {
+    response?.destroy()
+    if (cancel.aborted) throw Error('已取消')
+    if (signal.aborted) throw Error('获取模型超时，请检查地址')
+    if (
+      /^(获取模型失败 · HTTP \d{3}|模型列表过大，请手动填写模型 ID|未找到可用模型，请手动填写模型 ID)$/.test(
+        err.message,
+      )
+    )
+      throw err
+    throw Error('无法获取模型列表，请检查地址或手动填写模型 ID')
   }
 }
 module.exports = { providers, endpoint, vault }

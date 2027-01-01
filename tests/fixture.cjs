@@ -68,7 +68,11 @@ module.exports = (BrowserWindow) => {
     frames.push({ width, height, goal, executed, model, crop, bytes: bytes.length })
     const decision = executed.length
       ? ['done']
-      : [goal.startsWith('把鼠标') ? 'move' : 'click', 155, 250]
+      : [
+          goal.startsWith('把鼠标') ? 'move' : goal.includes('蓝色图标') ? 'navigate' : 'click',
+          155,
+          250,
+        ]
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(decision) } }] }))
   })

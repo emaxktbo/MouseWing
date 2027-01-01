@@ -31,7 +31,7 @@ module.exports = async (win, fixture) => {
   await click('[data-tab=sessions]')
   await click('.soft')
   await waitFor('data.sessions.length === 2')
-  await js("input.value='准备 MouseWing 演示'; submit()")
+  await js("input.value='/note 准备 MouseWing 演示'; submit()")
   await click('[data-tab=sessions]')
   await click('.active [aria-label=重命名]')
   await js("$('.active input').value='项目笔记'")
@@ -80,6 +80,7 @@ module.exports = async (win, fixture) => {
   assert.equal(fixture.events.length, 0)
   assert.equal(await js('data.provider.vision.hasKey'), undefined)
   assert.ok(await js("$('#provider-preheat').checked"))
+  await js("$('#provider-thinking').value='auto';$('#provider-thinking').onchange()")
   const beforeSave = { ...fixture.network }
   await click('.primary-save')
   await waitFor("!busy && data.provider.vision.hasKey && $('#provider-key').value===''")
@@ -112,27 +113,18 @@ module.exports = async (win, fixture) => {
   await js("$('#provider-url').value='https://example.invalid/v1'")
   await click('.probe')
   await waitFor("!busy && $('.provider-status').textContent.includes('地址已更换')")
-  await click('[data-provider=chat]')
-  await js(
-    "$('#chat-url').value=" +
-      JSON.stringify(fixture.endpoint + 'qa') +
-      ";$('#chat-key').value=crypto.randomUUID();void 0",
+  assert.ok(
+    await js(
+      "!$('#chat-url')&&$('#provider-thinking').value==='auto'&&$('#provider-protocol').value==='chat'",
+    ),
   )
-  await click('#chat-temporary')
-  await click('.service:not([hidden]) .fetch-models')
-  await waitFor("!busy && !$('.service:not([hidden]) select').hidden")
-  await js("const opts=$('.service:not([hidden]) select');opts.value='Text';opts.onchange()")
-  assert.equal(await js("$('#chat-model').value"), 'Text')
-  await click('.service:not([hidden]) .probe')
-  await waitFor("!busy && panel.textContent.includes('问答连接成功')")
-  await click('.service:not([hidden]) .primary-save')
-  await waitFor("!busy && data.provider.chat.hasKey && !$('#chat-key').value")
-  assert.equal(await js('data.provider.vision.model'), 'Vision')
-  await click('.service:not([hidden]) .fetch-models')
-  await waitFor("!busy && !$('.service:not([hidden]) select').hidden")
+  assert.ok(await js("(async()=>!!(await wing.call('provider:clear',{role:'chat'})).error)()"))
+  await js('providerView()')
+  await click('.fetch-models')
+  await waitFor("!busy && !$('.model-options').hidden")
   await capture('models')
-  await click('.service:not([hidden]) .edit-model')
-  assert.ok(await js("!$('#chat-model').hidden && $('#chat-model').value==='Text'"))
+  await click('.edit-model')
+  assert.ok(await js("!$('#provider-model').hidden && $('#provider-model').value==='Vision'"))
   await js('settingsView()')
   await click('[data-theme=dark]')
   await waitFor("document.documentElement.classList.contains('dark')")
@@ -143,8 +135,8 @@ module.exports = async (win, fixture) => {
   await click('[aria-label=保存历史记录]')
   await waitFor('!data.settings.record')
   await js("input.value='/ask smoke';submit()")
-  assert.equal(await js("$('.answer').textContent"), 'ok')
-  await js("input.value='private'; submit()")
+  assert.ok(await js("$('.answer').textContent.includes('已移除')"))
+  await js("input.value='/note private'; submit()")
   assert.equal(await js('current().entries.length'), 1)
   await click('[data-tab=sessions]')
   await click('.active [aria-label=删除会话]')
@@ -160,6 +152,18 @@ module.exports = async (win, fixture) => {
   await fixture.ready
   assert.equal(fixture.controls.warmed, 1)
   assert.equal(fixture.controls.calls, 0)
+  await js("input.value='查看蓝色图标然后核对结果';submit()")
+  await waitFor(
+    "page==='desktop'&&live.ai&&live.status&&!document.querySelector('.head select').disabled",
+  )
+  assert.ok(!JSON.stringify(await js('data.sessions')).includes('蓝色图标'))
+  await js("document.querySelector('.head .soft').click()", true)
+  await waitFor("live.streaming&&!$('.task-permission').hidden")
+  assert.ok(await js("$('.task-permission').disabled&&$('.task-permission').value==='0'"))
+  await click('.head button:not(.soft)')
+  await waitFor("live.enabled&&!$('.task-permission').hidden&&$('.task-permission').value==='1'")
+  assert.equal(fixture.frames.length, 0)
+  await js('display()')
   const networkBefore = { ...fixture.network }
   await js("input.value='/do 点击搜索框';submit()")
   await waitFor("page==='desktop' && input.value==='点击搜索框'")
@@ -583,6 +587,41 @@ module.exports = async (win, fixture) => {
   assert.ok(fixture.frames.at(-1).width <= 720)
   await cancelDecision()
   assert.ok(!JSON.stringify(await js('data.sessions')).includes('点击搜索框'))
+  const base = fixture.events.length,
+    seen = fixture.frames.length
+  const prepareTask = () => js("input.value='查看蓝色图标然后核对结果';submit()")
+  const grant = async (level) =>
+    js("$('.task-permission').value='" + level + "';$('.task-permission').onchange()")
+  await prepareTask()
+  assert.equal(await js("$('.task-permission').value"), '1')
+  await grant(0)
+  await decide()
+  assert.ok(await js("$('.decision .soft').hidden&&live.status.textContent.includes('仅建议')"))
+  assert.equal(fixture.events.length, base)
+  await cancelDecision()
+  await prepareTask()
+  await grant(2)
+  await decide()
+  assert.equal(await js("$('.decision .soft').textContent"), '确认单击')
+  assert.equal(fixture.events.length, base)
+  await cancelDecision()
+  await prepareTask()
+  await grant(3)
+  await capture('permissions')
+  await decide()
+  await waitFor("live.status.textContent.includes('目标已完成')")
+  assert.equal(fixture.frames.length, seen + 4)
+  assert.equal(fixture.events.length, base + 2)
+  assert.deepEqual(fixture.events.at(-1), ['mouseClick', 'left'])
+  assert.equal(fixture.frames.at(-1).executed.length, 1)
+  console.log('Automatic task, local fixture:', await js('lastTiming'))
+  await prepareTask()
+  assert.equal(await js("$('.task-permission').value"), '1')
+  await grant(3)
+  await decide()
+  await cancelDecision()
+  await sleep(320)
+  assert.equal(fixture.frames.length, seen + 5)
   await js(
     "window.fixtureTrack=document.querySelector('video').srcObject.getVideoTracks()[0];desktopSubmit('输入「Hello」')",
   )
@@ -595,7 +634,7 @@ module.exports = async (win, fixture) => {
   await js('providerView()')
   await click('.provider-options .danger')
   await click('.provider-options .danger')
-  await waitFor("page==='provider'&&!data.provider.vision.url&&data.provider.chat.url")
+  await waitFor("page==='provider'&&!data.provider.vision.url")
   fixture.controls.answer = 'OK 9000001 7 48 90 336 44 2 0'
   const before = fixture.frames.length
   await js("desktopView('点击搜索框')")

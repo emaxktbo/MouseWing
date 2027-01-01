@@ -5,7 +5,8 @@ const { randomUUID, createHash } = require('node:crypto')
 const { channel } = require('./transport.cjs')
 const { serviceURL, requireKey } = require('./chat.cjs')
 
-function endpoint(raw) {
+const { levels } = require('./computer.cjs')
+function endpoint(raw, protocol = 'chat') {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048 || /[?#\\\s]/.test(raw.trim()))
     throw Error('请输入不含参数或凭据的 API 地址')
   let url
@@ -14,8 +15,8 @@ function endpoint(raw) {
   } catch {
     throw Error('请用 HTTPS 或本机 HTTP 地址，不要在地址中填写密钥')
   }
-  const path = url.pathname.replace(/\/+$/, '')
-  url.pathname = path.endsWith('/chat/completions') ? path : (path || '/v1') + '/chat/completions'
+  const path = url.pathname.replace(/\/+$/, '').replace(/\/(chat\/completions|responses)$/, '')
+  url.pathname = (path || '/v1') + (protocol === 'responses' ? '/responses' : '/chat/completions')
   return url
 }
 function modelId(raw) {
@@ -24,11 +25,15 @@ function modelId(raw) {
   return raw.trim()
 }
 function fields(value) {
-  const url = endpoint(value.url)
+  const protocol = value.protocol ?? 'chat',
+    thinking = value.thinking ?? 'default'
+  if (!['chat', 'responses'].includes(protocol) || !levels.includes(thinking))
+    throw Error('请检查模型协议和思考等级')
+  const url = endpoint(value.url, protocol)
   const model = modelId(value.model)
   if (/(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test([url.href, model].join(' ')))
     throw Error('请只在 Key 栏中填写密钥')
-  return { url, model, preheat: value.preheat !== false }
+  return { url, model, protocol, thinking, preheat: value.preheat !== false }
 }
 
 function vault(storage, platform = process.platform) {
@@ -63,7 +68,7 @@ function checkRole(role) {
   return role
 }
 
-function providers(file, storage, env = {}) {
+function providers(file, storage, env = {}, { desktopOnly = false } = {}) {
   const secure = vault(storage)
   const active = {},
     warning = {},
@@ -84,6 +89,8 @@ function providers(file, storage, env = {}) {
     incomplete[role] = {
       url: base.url.href,
       model: base.model,
+      protocol: base.protocol,
+      thinking: base.thinking,
       source,
       hasKey: false,
       preheat: base.preheat,
@@ -92,6 +99,7 @@ function providers(file, storage, env = {}) {
   }
   function defaults(role) {
     apply(role, null)
+    if (desktopOnly && role === 'chat') return
     const model = role === 'vision' ? env.MOUSEWING_VISION_MODEL : env.MOUSEWING_MODEL
     if (!env.MOUSEWING_CHAT_URL || !model) return
     try {
@@ -132,6 +140,7 @@ function providers(file, storage, env = {}) {
       }
     }
     for (const role of roles) {
+      if (desktopOnly && role === 'chat') continue
       const saved = disk[role]
       if (saved === undefined) {
         defaults(role)
@@ -205,6 +214,8 @@ function providers(file, storage, env = {}) {
       const saved = {
         url: base.url.href,
         model: base.model,
+        protocol: base.protocol,
+        thinking: base.thinking,
         context: base.context,
         preheat: base.preheat,
       }
@@ -216,7 +227,7 @@ function providers(file, storage, env = {}) {
   }
   function status() {
     return Object.fromEntries(
-      roles.map((role) => {
+      (desktopOnly ? ['vision'] : roles).map((role) => {
         const p = active[role]
         return [
           role,
@@ -224,6 +235,8 @@ function providers(file, storage, env = {}) {
             ? {
                 url: p.url.href,
                 model: p.model,
+                protocol: p.protocol,
+                thinking: p.thinking,
                 hasKey: !!p.key,
                 source: p.source,
                 preheat: p.preheat,
@@ -265,7 +278,7 @@ function providers(file, storage, env = {}) {
 // forwarding of arbitrary provider response fields to the renderer.
 async function listModels(options, cancel, sensitive) {
   const target = new URL(options.url)
-  target.pathname = target.pathname.replace(/\/chat\/completions$/, '/models')
+  target.pathname = target.pathname.replace(/\/(chat\/completions|responses)$/, '/models')
   const client = target.protocol === 'https:' ? require('node:https') : require('node:http')
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(10000)])
   const headers = { Accept: 'application/json', 'Accept-Encoding': 'identity' }

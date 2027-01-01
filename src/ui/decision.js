@@ -146,7 +146,11 @@ function decisionPanel(d, video, selected, showPoint) {
   const label = el('span')
   const accept = button('', null, null, 'soft')
   const dismiss = button('取消', () => cancel())
-  row.append(label, accept, dismiss)
+  const permission = el('select', 'task-permission')
+  permission.setAttribute('aria-label', '本次任务权限')
+  for (const [i, name] of ['仅建议', '逐步确认', '自动浏览', '自动导航'].entries())
+    permission.add(new Option(name, i))
+  row.append(label, permission, accept, dismiss)
   row.hidden = true
   const output = el('textarea', 'ocr-text')
   output.readOnly = true
@@ -154,12 +158,17 @@ function decisionPanel(d, video, selected, showPoint) {
   output.hidden = true
   output.setAttribute('aria-label', '本机 OCR 识别结果')
   video.closest('.desktop-stage').append(output)
-  let task, expiry
+  let task, expiry, frameCallback
   function reset() {
+    if (frameCallback != null) video.cancelVideoFrameCallback(frameCallback)
+    frameCallback = null
     task = null
     d.scope.highlight()
     output.hidden = true
     output.value = ''
+    permission.hidden = true
+    permission.onchange = null
+    label.title = ''
     dismiss.textContent = '取消'
     clearTimeout(expiry)
     row.hidden = true
@@ -172,8 +181,22 @@ function decisionPanel(d, video, selected, showPoint) {
     wing.call('desktop:cancel')
     d.announce(message)
   }
-  function stale(message) {
+  function resume(state, next, delay = 150) {
+    if (task === state && live === d && input.value === state.goal && d.enabled && d.streaming)
+      begin({ ...next, goal: state.goal, timing: state.timing, delay })
+    else if (task === state) cancel()
+  }
+  async function stale(message) {
+    const state = task
     wing.call('desktop:clear-cache')
+    if (state?.permission >= 2) {
+      accept.hidden = true
+      clearTimeout(expiry)
+      const reply = await wing.call('desktop:retry', state.id)
+      if (task !== state) return
+      if (!reply.error) return resume(state, reply.data, 250)
+      message = reply.error
+    }
     fail(message)
   }
   function fail(error) {
@@ -288,44 +311,87 @@ function decisionPanel(d, video, selected, showPoint) {
       expiry = setTimeout(() => cancel('建议已过期，请重新提交'), 12000)
       return
     }
-    state.editable = true
     d.scope.setGoal(state.goal)
+    state.editable = true
+    if (!d.enabled) state.permission = 0
     label.textContent = '第 ' + state.step + ' 步 · ' + state.host
     label.title = state.host
+    if (state.locked && state.permission >= 2) {
+      accept.hidden = true
+      dismiss.textContent = '停止'
+      d.announce('自动操作中 · 等待画面更新')
+      // Never evaluate the frame that preceded the last action.
+      const resumeAt = performance.now() + (state.delay ?? 150)
+      frameCallback = video.requestVideoFrameCallback(() => {
+        if (task !== state) return
+        frameCallback = null
+        clearTimeout(expiry)
+        expiry = setTimeout(() => decide(state), Math.max(0, resumeAt - performance.now()))
+      })
+      expiry = setTimeout(() => cancel('未收到新的屏幕画面，任务已停止'), 2500)
+      return
+    }
+    permission.hidden = false
+    permission.value = String(state.permission)
+    permission.disabled = state.locked || !d.enabled
+    permission.options[2].disabled = permission.options[3].disabled = !d.emergency
+    permission.onchange = () => {
+      state.permission = Number(permission.value)
+      updateLabel()
+    }
     accept.hidden = false
     updateLabel()
     accept.onclick = (event) => {
       if (event.detail < 2) return decide(state)
     }
-    d.announce(
-      (state.reason ? state.reason + ' · ' : '') + '请先检查敏感信息 · 仅发送一帧，动作需确认',
-    )
     expiry = setTimeout(() => cancel('任务已过期，请重新提交'), 60000)
   }
   function updateLabel() {
-    accept.textContent = d.scope.read().region ? '发送选区和指令' : '发送一帧和指令'
+    const area = d.scope.read().region ? '选区' : '全屏'
+    const level = task.permission
+    accept.textContent =
+      level >= 2 ? '授权并开始' : area === '选区' ? '发送选区和指令' : '发送一帧和指令'
+    const notice = [
+      '发送一帧，仅显示建议' + (d.enabled ? '' : ' · 启用控制可选其他权限'),
+      '仅发送一帧，动作需确认' + (d.emergency ? '' : ' · 自动操作需要全局停止键及受支持的桌面'),
+      '最多 12 帧 · 自动移动和滚动，其余需确认',
+      '最多 12 帧 · 自动移动、滚动、导航点击、按键和指定搜索输入',
+    ]
+    d.announce(
+      (task.reason ? task.reason + ' · ' : '') + area + ' · ' + notice[level] + ' · 请避开敏感内容',
+    )
   }
   function scopeChanged() {
-    if (task?.editable) updateLabel()
-    else if (task) cancel()
+    if (task?.editable && !task.locked) updateLabel()
+    else if (task) cancel('范围或设置已改变，任务已停止')
   }
   async function decide(state) {
     if (state !== task || !state.editable) return
     state.editable = false
+    permission.hidden = true
+    if (state.permission >= 2) dismiss.textContent = '停止'
     accept.hidden = true
     clearTimeout(expiry)
     const started = performance.now()
-    state.timing.wait = (state.timing.wait || 0) + started - state.ready
+    if (!(state.locked && state.permission >= 2))
+      state.timing.wait = (state.timing.wait || 0) + started - state.ready
     d.announce('正在分析当前画面…')
     try {
       const scope = d.scope.read()
-      const mask = await wing.call('desktop:mask')
+      const mask = await wing.call('desktop:mask', state.id)
       if (task !== state) return
       if (mask.error) return fail(mask.error)
       const frame = snapshotFrame(video, selected(), mask.data, scope)
-      const request = { id: state.id, region: frame.area, useCache: scope.useCache }
+      const request = {
+        id: state.id,
+        region: frame.area,
+        width: frame.width,
+        height: frame.height,
+        permission: state.permission,
+        useCache: scope.useCache && state.permission === 1 && state.protocol === 'chat',
+      }
       let reply, jpeg
-      if (scope.useCache && state.step === 1) {
+      if (request.useCache && state.step === 1) {
         if (state.mayReuse) {
           request.fingerprint = await frame.fingerprint()
           if (task !== state) return
@@ -344,10 +410,19 @@ function decisionPanel(d, video, selected, showPoint) {
       if (task !== state) return
       if (reply.error) return fail(reply.error)
       const choice = reply.data
+      if (choice.state === 'retry') return resume(state, choice.next, 250)
       if (choice.state !== 'confirm') {
+        if (choice.state === 'done') {
+          state.timing.model = (state.timing.model || 0) + choice.ms
+          recordTiming(state.timing, { ms: 0 })
+        }
         reset()
         return d.announce(
-          choice.state === 'done' ? '模型判断目标已完成，请核对画面' : '无法确定下一步，已停止',
+          choice.state === 'done'
+            ? '模型判断目标已完成，请核对画面 · 总计 ' +
+                elapsed(performance.now() - state.timing.start) +
+                ' ms'
+            : '无法确定下一步，已停止',
         )
       }
       if (!choice.cached) d.scope.note(choice.ms)
@@ -357,6 +432,7 @@ function decisionPanel(d, video, selected, showPoint) {
       if (!frame.check(c)) return stale('画面已变化或目标被遮挡，请重新提交')
       if ('x' in c) showPoint(c, frame.zoom(c), null, choice.cached)
       const name = {
+        wait: '等待',
         click: '单击',
         move: '移动',
         type: '输入',
@@ -373,6 +449,20 @@ function decisionPanel(d, video, selected, showPoint) {
           : c.kind === 'type'
             ? '输入「' + c.text + '」到前台应用'
             : '返回前台应用')
+      const thinking = choice.level
+        ? '思考' + { low: '低', medium: '中', high: '高' }[choice.level] + ' · '
+        : ''
+      if (state.permission === 0) {
+        label.textContent = '建议' + name + ' · ' + label.textContent
+        dismiss.textContent = '关闭'
+        d.announce(thinking + '仅建议 · 未操作电脑')
+        wing.call('desktop:cancel')
+        return
+      }
+      if (choice.auto && (!['type', 'key'].includes(c.kind) || !document.hasFocus())) {
+        d.announce(thinking + '正在自动' + name)
+        return approve(state, frame, c, true)
+      }
       accept.hidden = false
       accept.textContent = state.fill ? '确认点击并输入' : '确认' + name
       // Move focus away from the send button before changing its meaning.
@@ -391,7 +481,8 @@ function decisionPanel(d, video, selected, showPoint) {
           (jpeg.byteLength / 1024).toFixed(1) +
           ' KB'
       d.announce(
-        info +
+        thinking +
+          info +
           ' · ' +
           frame.width +
           ' × ' +
@@ -404,7 +495,7 @@ function decisionPanel(d, video, selected, showPoint) {
       if (task === state) fail('无法获取最新画面，请先开始感知并共享整块屏幕')
     }
   }
-  async function approve(state, frame, command) {
+  async function approve(state, frame, command, automatic = false) {
     if (task !== state || d.sending) return
     try {
       if (frame && (!frame.check(command) || (state.box && !frame.unchanged(state.box))))
@@ -412,11 +503,13 @@ function decisionPanel(d, video, selected, showPoint) {
     } catch {
       return fail('实时画面不可用，已取消执行')
     }
-    state.timing.wait = (state.timing.wait || 0) + performance.now() - state.ready
+    if (!automatic) state.timing.wait = (state.timing.wait || 0) + performance.now() - state.ready
     const local = state.state === 'native'
-    if (local) {
+    clearTimeout(expiry)
+    const held = local || state.permission >= 2
+    if (held) {
       accept.hidden = true
-      d.announce('正在核对控件位置…')
+      if (local) d.announce('正在核对控件位置…')
     } else reset()
     d.sending = true
     const result = await wing.call(
@@ -424,11 +517,13 @@ function decisionPanel(d, video, selected, showPoint) {
         ? 'desktop:confirm-control'
         : state.state === 'ocr'
           ? 'desktop:confirm-ocr'
-          : 'desktop:approve',
+          : automatic
+            ? 'desktop:auto'
+            : 'desktop:approve',
       state.id,
     )
     const duration = result.data ? recordTiming(state.timing, result.data) : ''
-    if (local) {
+    if (held) {
       if (task !== state) {
         d.sending = false
         return
@@ -443,11 +538,16 @@ function decisionPanel(d, video, selected, showPoint) {
     }
     if (result.data.handoff) return display()
     if (result.data.next && d.enabled && input.value === state.goal) {
-      begin({ ...result.data.next, goal: state.goal, timing: state.timing })
-      d.announce('已执行 · ' + duration)
+      begin({
+        ...result.data.next,
+        goal: state.goal,
+        timing: state.timing,
+        delay: command.kind === 'wait' ? 500 : 150,
+      })
+      d.announce((result.data.next.permission >= 2 ? '自动操作中 · ' : '已执行 · ') + duration)
     } else {
       if (input.value === state.goal) input.value = ''
-      d.announce('本轮结束 · ' + duration)
+      d.announce((state.permission >= 2 ? '已到任务上限，请核对结果 · ' : '本轮结束 · ') + duration)
     }
   }
   return { row, begin, cancel, scopeChanged, extract }

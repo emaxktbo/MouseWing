@@ -33,6 +33,7 @@ const files = new Set([
   'src/ocr.cjs',
   'src/prediction.cjs',
   'src/vision.cjs',
+  'src/computer.cjs',
   'src/ui/decision.js',
   'src/ui/desktop.js',
   'src/ui/frames.js',

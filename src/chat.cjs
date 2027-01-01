@@ -72,9 +72,19 @@ async function complete(options, messages, cancel, onText, vision = false, timin
     model: options.model,
     messages,
     stream: true,
-    ...(vision ? { max_tokens: 32, temperature: 0 } : {}),
+    ...(vision && options.level
+      ? {
+          reasoning_effort: options.level,
+          max_completion_tokens: { low: 1024, medium: 2048, high: 4096 }[options.level],
+        }
+      : vision
+        ? { max_tokens: 32, temperature: 0 }
+        : {}),
   })
-  const signal = AbortSignal.any([cancel, AbortSignal.timeout(vision ? 15000 : 90000)])
+  const signal = AbortSignal.any([
+    cancel,
+    AbortSignal.timeout(vision ? (options.level ? 30000 : 15000) : 90000),
+  ])
   const client = options.channel || channel(options.url)
   const start = performance.now()
   let response

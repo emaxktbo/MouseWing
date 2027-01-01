@@ -17,7 +17,9 @@ async function desktopSubmit(command) {
   const d = live
   if (!d || d.sending || !d.status) return
   const text = command || input.value.trimStart()
-  if (!d.enabled) {
+  const ai = !command && (d.ai || (!d.enabled && d.streaming))
+  if (ai && !d.streaming) return d.warn('请先开始感知，核对画面后再选择任务权限')
+  if (!d.enabled && !ai) {
     d.warn('请先启用控制。指令不会保存到历史。')
     return
   }
@@ -31,7 +33,10 @@ async function desktopSubmit(command) {
   d.sending = true
   const region = d.scope.manual()
   const ocr = d.streaming && d.scope.ocr()
-  const result = await wing.call('desktop:input', region || ocr ? { text, region, ocr } : text)
+  const result = await wing.call(
+    'desktop:input',
+    ai ? { text, ai: true } : region || ocr ? { text, region, ocr } : text,
+  )
   const duration = result.data?.ms != null ? recordTiming(timing, result.data) : ''
   d.sending = false
   if (d !== live) return
@@ -47,7 +52,7 @@ async function desktopSubmit(command) {
   if (result.data.state === 'ready' || result.data.state === 'ocr') {
     if (result.data.state === 'ocr' && !d.scope.ocr()) return wing.call('desktop:cancel')
     timing.lookup = result.data.lookup
-    if (!d.enabled || initial !== input.value) return wing.call('desktop:cancel')
+    if ((!d.enabled && !ai) || initial !== input.value) return wing.call('desktop:cancel')
     if (!d.streaming) {
       wing.call('desktop:cancel')
       return d.warn(
@@ -65,9 +70,9 @@ async function desktopSubmit(command) {
   d.announce('本机已执行 · ' + duration)
 }
 
-async function desktopView(prefill = '') {
+async function desktopView(prefill = '', ai = false) {
   display('desktop')
-  const d = (live = { placeholder: input.placeholder, draft: input.value, enabled: false })
+  const d = (live = { ai, placeholder: input.placeholder, draft: input.value, enabled: false })
   input.placeholder = '试试「全选」「点击 320 180」或「点击搜索框」'
   input.value = prefill
   input.focus()
@@ -96,13 +101,19 @@ async function desktopView(prefill = '') {
     if (live !== d) return
     enable.disabled = false
     if (response.error) return d.warn(response.error)
+    d.decision.cancel()
     d.setEnabled(on)
     d.announce(
-      on ? '控制已启用 · 试试「点击搜索框」，先在本机查找控件，确认后执行' : '仅预览 · 未启用控制',
+      ai && d.streaming
+        ? '按回车选择本次权限，确认后发送画面'
+        : on
+          ? '控制已启用 · 试试「点击搜索框」，先在本机查找控件，确认后执行'
+          : '仅预览 · 未启用控制',
     )
     input.focus()
+    if (ai && d.streaming && input.value.trim()) await desktopSubmit()
   })
-  heading('屏幕', picker, share, enable)
+  heading(ai ? 'AI 任务' : '屏幕', picker, share, enable)
   const layout = el('div', 'desktop-layout')
   const stage = el('div', 'desktop-stage')
   const video = el('video')
@@ -139,7 +150,14 @@ async function desktopView(prefill = '') {
     item.title = '填入输入框，暂不执行'
     examples.append(item)
   }
-  intro.append(examples)
+  if (ai) {
+    intro.replaceChildren(
+      el('strong', '', '先检查屏幕，再授权本次任务'),
+      el('span', '', '仅建议　·　逐步确认　·　自动浏览　·　自动导航'),
+      el('span', '', '点击上方「开始感知」预览屏幕，需要执行动作时再启用控制。'),
+    )
+    icon(intro, 'desktop', 'AI 任务')
+  } else intro.append(examples)
   stage.append(intro, viewport)
   const tools = el('div', 'desktop-tools')
   const coords = el('strong', '', '选择目标点')
@@ -232,9 +250,11 @@ async function desktopView(prefill = '') {
   d.scope = visionArea(d, viewport, video, selected)
   panel.append(layout, d.scope.bar, metrics, d.decision.row, d.status)
   d.announce(
-    wayland
-      ? 'Wayland · 在系统选择器中选择同一块完整屏幕'
-      : '预览与控制可独立启用 · 收起面板即停止',
+    ai
+      ? '开始感知后可框选要发送的范围，确认前不会发送画面'
+      : wayland
+        ? 'Wayland · 在系统选择器中选择同一块完整屏幕'
+        : '预览与控制可独立启用 · 收起面板即停止',
   )
   let stream,
     unwatch,
@@ -267,6 +287,7 @@ async function desktopView(prefill = '') {
     if (live !== d) return
     if (result.error) return d.warn(result.error)
     share.disabled = enable.disabled = picker.disabled = false
+    d.emergency = result.data.emergency
     escape.textContent =
       (result.data.emergency ? (data.mac ? '⌘' : 'Ctrl') + ' + Shift + F12 全局停止 · ' : '') +
       'Esc 收起'
@@ -323,7 +344,8 @@ async function desktopView(prefill = '') {
           ms.toFixed(1) +
           ' ms'
       })
-      d.announce('拖动框选文字 · 系统控件未命中时可用本机 OCR 定位')
+      if (ai && input.value.trim()) await desktopSubmit()
+      else d.announce('拖动框选文字 · 系统控件未命中时可用本机 OCR 定位')
     } catch {
       if (live !== d || revision !== epoch) return
       stop()

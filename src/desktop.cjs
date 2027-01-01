@@ -64,8 +64,10 @@ function desktop(win, { fixture = null, vision = null } = {}) {
   const finder = controlFinder(lookup, (point) =>
     fixture || process.platform === 'darwin' ? point : screen.screenToDipPoint(point),
   )
-  let fillController
+  let fillController,
+    revision = 0
   function cancel() {
+    revision++
     fillController?.abort()
     finder.cancel()
     ocr.cancel()
@@ -186,14 +188,19 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       return plan.clear()
     }
     if (action === 'desktop:cancel') return cancel()
-    if (!active() || !focused() || transferring || executing) throw Error('请先激活 MouseWing')
+    const automatic = action === 'desktop:auto'
+    const background =
+      ['desktop:mask', 'desktop:decide', 'desktop:auto', 'desktop:retry'].includes(action) &&
+      plan.continuous(value?.id ?? value)
+    if (!active() || (!focused() && !background) || transferring || executing)
+      throw Error('请先激活 MouseWing')
     if (action === 'desktop:select') {
       if (!resolve(value)) throw Error('屏幕已断开')
       end(false)
       selected = value
       warmLookup()
       watch()
-      return { emergency }
+      return { emergency: !!fixture || (emergency && !wayland) }
     }
     if (action === 'desktop:disable') {
       cancel()
@@ -221,6 +228,18 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       cancel()
       return reader.run(value)
     }
+    if (action === 'desktop:input' && value?.ai === true) {
+      cancel()
+      if (typeof value.text !== 'string' || !value.text.trim() || value.text.length > 4000)
+        throw Error('请输入任务目标')
+      return plan.prepare(value.text)
+    }
+    if (action === 'desktop:decide') {
+      if (value.permission !== 0 && !driver) throw Error('请先启用控制')
+      if (value.permission >= 2 && !fixture && (!emergency || wayland))
+        throw Error('无法启用自动权限，请检查全局停止键或使用 X11')
+      return plan.decide(value, display.bounds)
+    }
     if (!driver) throw Error('请先启用控制')
     if (action === 'desktop:ocr') {
       const hit = await ocr.decide(value, display.bounds)
@@ -229,7 +248,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       return { ...plan.prepare(hit.goal), reason: hit.reason }
     }
     if (action === 'desktop:cache') return plan.lookup(value, display.bounds)
-    if (action === 'desktop:decide') return plan.decide(value, display.bounds)
+    if (action === 'desktop:retry') return plan.retry(value)
     let command, next, verifyMs, focusedText, focusMs
     const localStart = performance.now()
     if (action === 'desktop:confirm-ocr') command = ocr.take(value)
@@ -238,8 +257,8 @@ function desktop(win, { fixture = null, vision = null } = {}) {
       ;({ command, verifyMs, focusedText } = await finder.take(value))
       if (!active() || !focused() || !driver || epoch !== generation || executing || transferring)
         throw Error('窗口状态已改变，请重新提交')
-    } else if (action === 'desktop:approve') {
-      ;({ command, next } = plan.take(value))
+    } else if (action === 'desktop:approve' || automatic) {
+      ;({ command, next } = plan.take(value, automatic))
     } else if (action === 'desktop:input') {
       cancel()
       const region = value?.region ? regionBounds(value.region, display.bounds) : null
@@ -310,8 +329,12 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     }
     timeout()
     const input = driver
+    const runRevision = revision
+    const keyboard = ['key', 'keys', 'type'].includes(command.kind)
+    if (automatic && keyboard && !fixture && focused())
+      throw Error('未切换到目标应用，自动按键已停止')
     // Keyboard actions go to the previously active application. Never type into the bar.
-    const handoff = !!focusedText || ['key', 'keys', 'type'].includes(command.kind)
+    const handoff = !automatic && (!!focusedText || keyboard)
     if (focusedText) fillController = new AbortController()
     if (handoff && !fixture) {
       const epoch = generation
@@ -352,11 +375,14 @@ function desktop(win, { fixture = null, vision = null } = {}) {
     executing = true
     try {
       const valid = () =>
+        revision === runRevision &&
         driver === input &&
         !fillController?.signal.aborted &&
         !win.isDestroyed() &&
-        (handoff ? fixture || (!win.isVisible() && !win.isFocused()) : active() && focused())
-      await perform(input, command, point, valid)
+        (handoff
+          ? fixture || (!win.isVisible() && !win.isFocused())
+          : active() && (automatic ? !keyboard || fixture || !focused() : focused()))
+      if (command.kind !== 'wait') await perform(input, command, point, valid)
       if (action === 'desktop:confirm-ocr') reader.confirm(value)
       if (focusedText) {
         const checking = performance.now()
@@ -372,7 +398,7 @@ function desktop(win, { fixture = null, vision = null } = {}) {
         focusMs,
         verifyMs,
         handoff,
-        next: !handoff && driver === input ? next?.() : undefined,
+        next: !handoff && revision === runRevision && driver === input ? next?.() : undefined,
       }
     } catch {
       driver = undefined

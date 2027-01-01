@@ -663,3 +663,24 @@ input[type='checkbox'] {
 .vision-band .extract {
   color: var(--accent);
 }
+
+.reasoning,
+.reasoning label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.reasoning {
+  margin-top: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.reasoning select,
+.task-permission {
+  font-size: 13px;
+  height: 31px;
+}
+.task-permission[hidden] {
+  display: none;
+}

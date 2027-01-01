@@ -18,7 +18,6 @@ const { pathToFileURL } = require('node:url')
 const { Store } = require('./store.cjs')
 const { local } = require('./commands.cjs')
 const { providers } = require('./provider.cjs')
-const { chat } = require('./chat.cjs')
 
 const smoke = !app.isPackaged && process.argv.includes('--smoke')
 const page = path.join(__dirname, 'ui', 'index.html')
@@ -83,35 +82,19 @@ async function run(input) {
   const controller = new AbortController()
   pending = controller
   try {
-    const question = input.match(/^\/ask\s+(.+)$/i)
-    const model = provider.chat()
-    let output, kind
-    if (question) {
-      if (!model) throw Error('请在「API 设置」中配置问答模型和 API Key。此消息未发送。')
-      kind = 'chat'
-      output = await chat(
-        model,
-        question[1],
-        store.data.settings.record
-          ? store.current.entries.filter((entry) => entry.context === model.context)
-          : [],
-        controller.signal,
-        (chunk) => win.webContents.send('chunk', chunk),
-      )
-    } else {
-      if (/^\/ask$/i.test(input)) throw Error('请在 /ask 后输入问题')
-      const result = local(input)
-      if (result?.folder) {
-        const error = await shell.openPath(app.getPath(result.folder))
-        if (error) throw Error('无法打开目录，请确认该目录存在')
-      }
-      kind = result ? 'local' : 'note'
-      if (!result && !store.data.settings.record)
-        throw Error('历史记录已关闭，未保存笔记。输入 /help 查看可用指令。')
-      output = result?.text ?? '已记到当前会话'
+    if (/^\/ask(?:\s|$)/i.test(input)) throw Error('问答模式已移除，请直接输入电脑操作目标')
+    const note = input.match(/^\/note(?:\s+([\s\S]*))?$/i)
+    if (note && !note[1]) throw Error('请在 /note 后输入笔记')
+    const result = note ? null : local(input)
+    if (!result && !note) return { task: true }
+    if (result?.folder) {
+      const error = await shell.openPath(app.getPath(result.folder))
+      if (error) throw Error('无法打开目录，请确认该目录存在')
     }
+    if (note && !store.data.settings.record) throw Error('历史记录已关闭，未保存笔记')
     if (controller.signal.aborted) throw Error('已停止')
-    store.append(input, output, kind, kind === 'chat' ? model.context : undefined)
+    const output = result?.text ?? '已记到当前会话'
+    store.append(note ? note[1] : input, output, note ? 'note' : 'local')
     return { ...snapshot(), output }
   } finally {
     pending = null
@@ -158,35 +141,19 @@ function handle(event, action, value) {
       'provider:models',
     ].includes(action)
   ) {
+    if (value?.role !== 'vision') throw Error('仅使用视觉模型')
     const controller = (pending = new AbortController())
     return (async () => {
       if (action === 'provider:save' || action === 'provider:clear') {
         if (action === 'provider:save') await provider.save(value)
         else await provider.clear(value.role)
-        const applied = value.role === 'vision' ? provider.vision() : provider.chat()
-        if (value.role === 'vision') desktopControl.setVision(applied)
+        const applied = provider.vision()
+        desktopControl.setVision(applied)
         if (action === 'provider:save' && applied?.preheat) applied.channel.warm()
         return provider.status()
       }
       if (action === 'provider:models') return provider.models(value, controller.signal)
       const options = provider.probe(value)
-      if (value.role === 'chat') {
-        if (action === 'provider:measure') throw Error('问答服务不支持移鼠测试')
-        const start = performance.now()
-        try {
-          await chat(
-            options,
-            'Reply with OK.',
-            [],
-            AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-            () => {},
-          )
-        } catch (error) {
-          if (controller.signal.aborted) throw Error('已取消')
-          throw error
-        }
-        return { ms: performance.now() - start }
-      }
       const move =
         action === 'provider:measure' ? desktopControl.prepareMove(controller.signal) : null
       const result = await require('./vision.cjs').probe(
@@ -214,6 +181,7 @@ async function start() {
     path.join(app.getPath('userData'), 'model-provider.json'),
     safeStorage,
     smoke ? {} : process.env,
+    { desktopOnly: true },
   )
   await provider.load()
   const width = Math.min(692, screen.getPrimaryDisplay().workArea.width)

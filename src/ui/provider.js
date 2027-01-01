@@ -36,41 +36,19 @@ function recordTiming(timing, result) {
 
 function providerView() {
   display('provider')
-  const tabs = el('div', 'segments')
   heading(
-    '模型服务',
-    tabs,
+    '视觉模型',
     button('返回设置', () => settingsView()),
   )
-  const forms = new Map()
-  for (const [role, title] of [
-    ['vision', '视觉模型'],
-    ['chat', '问答模型'],
-  ]) {
-    const tab = button(title, () => choose(role))
-    tab.dataset.provider = role
-    const form = el('div', 'service')
-    forms.set(role, { tab, form })
-    tabs.append(tab)
-    panel.append(form)
-    providerForm(form, role)
-  }
-  function choose(role) {
-    for (const [id, { tab, form }] of forms) {
-      tab.setAttribute('aria-pressed', id === role)
-      form.hidden = id !== role
-    }
-    const { form } = forms.get(role)
-    if (!form.querySelector('input').value) form.querySelector('input').focus()
-  }
-  choose('vision')
+  const form = el('div', 'service')
+  panel.append(form)
+  providerForm(form, 'vision')
 }
 
 function providerForm(form, role, message = '') {
-  const vision = role === 'vision'
   const saved = data.provider[role]
   const mode = { env: '环境变量', disk: '已保存', session: '仅本次' }[saved.source] || '未配置'
-  const prefix = vision ? 'provider-' : 'chat-'
+  const prefix = 'provider-'
   form.replaceChildren()
   const box = el('div', 'provider')
   function field(name, label, placeholder, initial = '', type = 'text') {
@@ -89,7 +67,7 @@ function providerForm(form, role, message = '') {
     box.append(row)
     return control
   }
-  const url = field('url', 'API 地址', 'https://…/v1 或完整的 /chat/completions 地址', saved.url)
+  const url = field('url', 'API 地址', 'https://…/v1 或完整接口地址', saved.url)
   const key = field(
     'key',
     'API Key',
@@ -98,14 +76,9 @@ function providerForm(form, role, message = '') {
     'password',
   )
   key.required = !saved.hasKey
-  const model = field(
-    'model',
-    '模型 ID',
-    vision ? '获取模型或输入支持图像的模型 ID' : '获取模型或输入问答模型 ID',
-    saved.model,
-  )
+  const model = field('model', '模型 ID', '获取模型或输入支持图像的模型 ID', saved.model)
   const models = el('select', 'model-options')
-  models.setAttribute('aria-label', vision ? '选择视觉模型' : '选择问答模型')
+  models.setAttribute('aria-label', '选择视觉模型')
   models.hidden = true
   const edit = button(
     '手动输入',
@@ -124,6 +97,38 @@ function providerForm(form, role, message = '') {
   }
   const fetch = button('获取模型', () => request('models'), null, 'soft fetch-models')
   model.parentElement.append(models, edit, fetch)
+  const reasoning = el('div', 'reasoning')
+  function select(id, caption, items, initial) {
+    const field = el('label', '', caption)
+    const menu = el('select')
+    menu.id = prefix + id
+    for (const [value, title] of items) menu.add(new Option(title, value))
+    if (initial) menu.value = initial
+    field.append(menu)
+    reasoning.append(field)
+    return menu
+  }
+  const protocol = select(
+    'protocol',
+    '接口',
+    [
+      ['chat', 'Chat Completions'],
+      ['responses', 'Responses · Computer Use'],
+    ],
+    saved.protocol,
+  )
+  const thinking = select(
+    'thinking',
+    '思考等级',
+    [
+      ['default', '模型默认'],
+      ['auto', '自动调节'],
+      ['low', '低'],
+      ['medium', '中'],
+      ['high', '高'],
+    ],
+    saved.thinking,
+  )
   const flags = el('div', 'provider-options')
   function option(name, label, on) {
     const row = el('label')
@@ -145,9 +150,7 @@ function providerForm(form, role, message = '') {
   const status = el(
     'div',
     'provider-status',
-    message ||
-      saved.warning ||
-      mode + ' · ' + (vision ? '用于识别屏幕和操作电脑' : '用于 /ask 问答，不接收屏幕画面'),
+    message || saved.warning || mode + ' · ' + '用于识别屏幕和操作电脑',
   )
   status.setAttribute('role', 'status')
   function invalidate() {
@@ -155,6 +158,18 @@ function providerForm(form, role, message = '') {
     manual()
     status.classList.remove('danger')
     status.textContent = '配置已更改 · 可重新获取模型或手动填写 ID'
+  }
+  thinking.onchange = () => {
+    status.textContent =
+      thinking.value === 'auto'
+        ? '根据任务长度、步数和重试次数自动调节思考等级'
+        : '需要模型支持所选思考等级，不支持时请选模型默认'
+  }
+  protocol.onchange = () => {
+    status.textContent =
+      protocol.value === 'responses'
+        ? '需要支持 computer 工具的模型 · 改用新接口请重新填写 Key'
+        : '需要支持图像输入的模型 · 改用新接口请重新填写 Key'
   }
   key.oninput = invalidate
   url.oninput = () => {
@@ -174,10 +189,8 @@ function providerForm(form, role, message = '') {
   }
   const actions = el('div', 'provider-actions')
   actions.append(button('测试连接', () => request('test'), null, 'soft probe'))
-  if (vision) actions.append(button('实测移鼠', () => request('measure'), null, 'soft measure'))
-  actions.append(
-    button(vision ? '保存视觉设置' : '保存问答设置', () => request('save'), null, 'primary-save'),
-  )
+  actions.append(button('实测移鼠', () => request('measure'), null, 'soft measure'))
+  actions.append(button('保存视觉设置', () => request('save'), null, 'primary-save'))
   if (saved.source === 'disk' || saved.source === 'session' || saved.warning) {
     const clear = button(
       '清除配置',
@@ -198,14 +211,9 @@ function providerForm(form, role, message = '') {
   }
   form.append(
     box,
+    reasoning,
     flags,
-    el(
-      'div',
-      'muted',
-      vision
-        ? '测试会发送合成图，可能计费。实测会移鼠至面板中心，不点击。'
-        : '测试只发送一条简短的文本请求，可能计费，不携带会话历史。',
-    ),
+    el('div', 'muted', '测试会发送合成图，可能计费。实测会移鼠至面板中心，不点击。'),
     actions,
     status,
   )
@@ -227,6 +235,8 @@ function providerForm(form, role, message = '') {
             key: key.value,
             temporary: temporary.checked,
             preheat: preheat.checked,
+            protocol: protocol.value,
+            thinking: thinking.value,
           }
     const controls = Array.from(panel.querySelectorAll('input,button,select')).filter(
       (c) => !c.disabled,
@@ -292,14 +302,7 @@ function providerForm(form, role, message = '') {
       fetch.textContent = '刷新'
       models.focus()
       status.textContent =
-        '已获取 ' +
-        response.data.length +
-        ' 个模型 · ' +
-        (vision ? '请选择支持图像输入的模型' : '选择后保存即可使用')
-      return
-    }
-    if (!vision) {
-      status.textContent = '问答连接成功 · 总计 ' + elapsed(total) + ' ms'
+        '已获取 ' + response.data.length + ' 个模型 · ' + '请选择支持图像输入的模型'
       return
     }
     const { hit, ms, move, network } = response.data

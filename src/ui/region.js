@@ -192,8 +192,8 @@ function visionArea(d, viewport, video, selected) {
     summary.title = '在预览里拖动框选 · 显示预计发送的图像尺寸'
   }
   function changed() {
-    d.decision?.scopeChanged()
     d.announce(active ? '仅截取橙框内的画面 · 请核对选区' : '整屏模式 · 在预览里拖动可框选局部')
+    d.decision?.scopeChanged()
   }
   profile.onchange = () => {
     refresh()
@@ -202,8 +202,8 @@ function visionArea(d, viewport, video, selected) {
   reuse.onchange = () => {
     syncPrediction()
     if (!reuse.checked) wing.call('desktop:clear-cache')
-    d.decision?.scopeChanged()
     d.announce(reuse.checked ? '已启用 15 秒本地定位缓存' : '定位缓存与预测记录已清除')
+    d.decision?.scopeChanged()
   }
   function coords(e) {
     return { x: e.clientX, y: e.clientY }

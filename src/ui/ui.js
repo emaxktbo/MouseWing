@@ -335,10 +335,7 @@ function settingsView() {
   const row = el('div', 'choice')
   const name = el('span', '', '模型服务')
   const info = data.provider
-  for (const [role, label] of [
-    ['vision', '视觉'],
-    ['chat', '问答'],
-  ]) {
+  for (const [role, label] of [['vision', '视觉']]) {
     const profile = info[role]
     name.append(
       el(
@@ -411,6 +408,10 @@ async function submit() {
   answer('正在处理…', '')
   const result = await wing.call('run', text)
   working(false)
+  if (result.data?.task) {
+    input.value = ''
+    return desktopView(text, true)
+  }
   if (result.error) answer('未完成', result.error, true)
   else {
     data = result.data
@@ -420,13 +421,6 @@ async function submit() {
   }
   input.focus()
 }
-wing.stream((chunk) => {
-  const body = $('.answer')
-  if (busy && body) {
-    body.append(document.createTextNode(chunk))
-    body.scrollTop = body.scrollHeight
-  }
-})
 input.oninput = () => {
   if (page === 'desktop') live?.decision?.cancel()
   index = -1

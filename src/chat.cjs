@@ -1,9 +1,8 @@
 const { channel } = require('./transport.cjs')
 const { createGunzip, createBrotliDecompress, createInflate } = require('node:zlib')
 
-function config(env) {
-  if (!env.MOUSEWING_CHAT_URL || !env.MOUSEWING_MODEL) return null
-  const url = new URL(env.MOUSEWING_CHAT_URL)
+function serviceURL(raw) {
+  const url = new URL(raw)
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   if (
     url.username ||
@@ -12,7 +11,23 @@ function config(env) {
   ) {
     throw Error('模型地址须使用 HTTPS 或本地 HTTP')
   }
-  return { url, model: env.MOUSEWING_MODEL, key: env.MOUSEWING_API_KEY }
+  return url
+}
+
+function requireKey(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) throw Error('请填写 API Key')
+  const key = raw.trim()
+  if (raw.length > 4096 || /[^\x21-\x7e]/.test(key)) throw Error('Key 格式无效，请检查空格或换行')
+  return key
+}
+
+function config(env) {
+  if (!env.MOUSEWING_CHAT_URL || !env.MOUSEWING_MODEL) return null
+  return {
+    url: serviceURL(env.MOUSEWING_CHAT_URL),
+    model: env.MOUSEWING_MODEL,
+    key: requireKey(env.MOUSEWING_API_KEY),
+  }
 }
 
 // Only explicitly submitted /ask messages belong to the model context.
@@ -52,7 +67,7 @@ async function chat(options, prompt, entries, cancel, onText) {
 
 async function complete(options, messages, cancel, onText, vision = false, timing = {}) {
   const headers = { 'Content-Type': 'application/json', 'Accept-Encoding': 'identity' }
-  if (options.key) headers.Authorization = 'Bearer ' + options.key
+  headers.Authorization = 'Bearer ' + requireKey(options.key)
   const body = JSON.stringify({
     model: options.model,
     messages,
@@ -161,4 +176,4 @@ async function readReply(response, vision, onText) {
   if (!output.trim()) throw Error('模型没有返回文本')
   return output
 }
-module.exports = { config, chat, complete }
+module.exports = { serviceURL, requireKey, config, chat, complete }

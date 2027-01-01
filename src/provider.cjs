@@ -3,14 +3,14 @@
 const fs = require('node:fs/promises')
 const { randomUUID, createHash } = require('node:crypto')
 const { channel } = require('./transport.cjs')
-const { config } = require('./chat.cjs')
+const { serviceURL, requireKey } = require('./chat.cjs')
 
 function endpoint(raw) {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048 || /[?#\\\s]/.test(raw.trim()))
     throw Error('请输入不含参数或凭据的 API 地址')
   let url
   try {
-    url = config({ MOUSEWING_CHAT_URL: raw.trim(), MOUSEWING_MODEL: 'check' }).url
+    url = serviceURL(raw.trim())
   } catch {
     throw Error('请用 HTTPS 或本机 HTTP 地址，不要在地址中填写密钥')
   }
@@ -66,7 +66,8 @@ function checkRole(role) {
 function providers(file, storage, env = {}) {
   const secure = vault(storage)
   const active = {},
-    warning = {}
+    warning = {},
+    incomplete = {}
   let disk = {}
   function apply(role, next) {
     const other = active[role === 'vision' ? 'chat' : 'vision']
@@ -76,20 +77,36 @@ function providers(file, storage, env = {}) {
       next && other && other.url.href === next.url.href && (other.key || '') === (next.key || '')
     active[role] = next ? { ...next, channel: shared ? other.channel : channel(next.url) } : null
     warning[role] = ''
+    delete incomplete[role]
+  }
+  // Let users repair older entries without activating them or creating a connection.
+  function missing(role, base, source) {
+    incomplete[role] = {
+      url: base.url.href,
+      model: base.model,
+      source,
+      hasKey: false,
+      preheat: base.preheat,
+    }
+    warning[role] = '缺少 API Key，已停用此服务。填写后保存即可启用。'
   }
   function defaults(role) {
     apply(role, null)
     const model = role === 'vision' ? env.MOUSEWING_VISION_MODEL : env.MOUSEWING_MODEL
     if (!env.MOUSEWING_CHAT_URL || !model) return
     try {
-      const base = fields({ url: env.MOUSEWING_CHAT_URL, model })
+      const base = fields({
+        url: env.MOUSEWING_CHAT_URL,
+        model,
+        preheat: env.MOUSEWING_PREHEAT !== '0',
+      })
+      if (!env.MOUSEWING_API_KEY?.trim()) return missing(role, base, 'env')
       apply(role, {
         ...base,
-        key: env.MOUSEWING_API_KEY,
+        key: requireKey(env.MOUSEWING_API_KEY),
         environmentKey: !!env.MOUSEWING_API_KEY,
         context: createHash('sha256').update(base.url.href).digest('hex'),
         source: 'env',
-        preheat: env.MOUSEWING_PREHEAT !== '0',
       })
     } catch {
       warning[role] = '环境变量配置无效，请重新填写'
@@ -122,18 +139,14 @@ function providers(file, storage, env = {}) {
       }
       try {
         const base = fields(saved)
-        let key
-        if (saved.sealed) {
-          const plain = JSON.parse(await secure.open(Buffer.from(saved.sealed, 'base64')))
-          if (
-            plain.url !== base.url.href ||
-            (plain.role !== undefined && plain.role !== role) ||
-            !plain.key ||
-            typeof plain.key !== 'string'
-          )
-            throw Error()
-          key = plain.key
+        if (!saved.sealed) {
+          missing(role, base, 'disk')
+          continue
         }
+        const plain = JSON.parse(await secure.open(Buffer.from(saved.sealed, 'base64')))
+        if (plain.url !== base.url.href || (plain.role !== undefined && plain.role !== role))
+          throw Error()
+        const key = requireKey(plain.key)
         apply(role, { ...base, key, context: saved.context || randomUUID(), source: 'disk' })
       } catch {
         warning[role] = '无法解锁已存配置，已停用此服务。请解锁后重启或重新填写。'
@@ -151,22 +164,12 @@ function providers(file, storage, env = {}) {
   function draft(value, listing = false) {
     const current = active[checkRole(value.role)]
     const base = fields(listing ? { ...value, model: 'list' } : value)
-    if (
-      typeof value.key !== 'string' ||
-      value.key.length > 4096 ||
-      /[^\x21-\x7e]/.test(value.key.trim())
-    )
-      throw Error('Key 格式无效，请检查空格或换行')
-    let key = value.key.trim()
-    if (value.withoutKey) key = ''
-    else if (!key && current?.key) {
-      if (base.url.href !== current.url.href)
-        throw Error('地址已更换，请重新输入 Key 或选择「无 Key」')
-      key = current.key
-    }
+    const reuse = value.key === '' && !!current?.key
+    if (reuse && base.url.href !== current.url.href) throw Error('地址已更换，请重新输入 API Key')
+    const key = requireKey(reuse ? current.key : value.key)
     if (containsKey(base.url.href, key) || containsKey(base.model, key))
       throw Error('Key 只能填写在专用栏中')
-    return { ...base, key, environmentKey: !!(key && !value.key.trim() && current?.environmentKey) }
+    return { ...base, key, environmentKey: reuse && !!current.environmentKey }
   }
   async function persist(role, entry) {
     const next = { ...disk }
@@ -205,10 +208,8 @@ function providers(file, storage, env = {}) {
         context: base.context,
         preheat: base.preheat,
       }
-      if (base.key) {
-        const sealed = await secure.seal(JSON.stringify({ role, url: saved.url, key: base.key }))
-        saved.sealed = sealed.toString('base64')
-      }
+      const sealed = await secure.seal(JSON.stringify({ role, url: saved.url, key: base.key }))
+      saved.sealed = sealed.toString('base64')
       await persist(role, saved)
     }
     apply(role, { ...base, source: value.temporary ? 'session' : 'disk' })
@@ -227,7 +228,7 @@ function providers(file, storage, env = {}) {
                 source: p.source,
                 preheat: p.preheat,
               }
-            : { warning: warning[role] },
+            : { ...incomplete[role], warning: warning[role] },
         ]
       }),
     )
@@ -268,7 +269,7 @@ async function listModels(options, cancel, sensitive) {
   const client = target.protocol === 'https:' ? require('node:https') : require('node:http')
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(10000)])
   const headers = { Accept: 'application/json', 'Accept-Encoding': 'identity' }
-  if (options.key) headers.Authorization = 'Bearer ' + options.key
+  headers.Authorization = 'Bearer ' + requireKey(options.key)
   let response
   try {
     signal.throwIfAborted()
@@ -295,7 +296,7 @@ async function listModels(options, cancel, sensitive) {
         id.length > 200 ||
         /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test(id) ||
         sensitive(id) ||
-        (options.key && id.includes(options.key))
+        id.includes(options.key)
       )
         continue
       ids.add(id.trim())

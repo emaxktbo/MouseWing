@@ -93,10 +93,11 @@ function providerForm(form, role, message = '') {
   const key = field(
     'key',
     'API Key',
-    saved.hasKey ? '已配置 · 同一地址留空沿用，输入可替换' : '仅在此处填写，保存后不回显',
+    saved.hasKey ? '已配置 · 同一地址留空沿用，输入可替换' : '必填 · 保存后不回显',
     '',
     'password',
   )
+  key.required = !saved.hasKey
   const model = field(
     'model',
     '模型 ID',
@@ -134,7 +135,6 @@ function providerForm(form, role, message = '') {
     flags.append(row)
     return control
   }
-  const withoutKey = option('anonymous', '无 Key', false)
   const temporary = option(
     'temporary',
     '仅本次',
@@ -155,11 +155,6 @@ function providerForm(form, role, message = '') {
     manual()
     status.classList.remove('danger')
     status.textContent = '配置已更改 · 可重新获取模型或手动填写 ID'
-  }
-  withoutKey.onchange = () => {
-    key.value = ''
-    key.disabled = withoutKey.checked
-    invalidate()
   }
   key.oninput = invalidate
   url.oninput = () => {
@@ -216,6 +211,12 @@ function providerForm(form, role, message = '') {
   )
   async function request(action) {
     if (busy) return
+    if (action !== 'clear' && !key.value.trim() && (!saved.hasKey || key.value !== '')) {
+      status.classList.add('danger')
+      status.textContent = '请填写 API Key'
+      key.focus()
+      return
+    }
     const value =
       action === 'clear'
         ? { role }
@@ -225,7 +226,6 @@ function providerForm(form, role, message = '') {
             model: model.value,
             key: key.value,
             temporary: temporary.checked,
-            withoutKey: withoutKey.checked,
             preheat: preheat.checked,
           }
     const controls = Array.from(panel.querySelectorAll('input,button,select')).filter(

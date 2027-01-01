@@ -98,7 +98,11 @@ async function service(t, handler, now) {
     server.closeAllConnections()
   })
   return planner(
-    { url: new URL('http://127.0.0.1:' + server.address().port), model: 'synthetic' },
+    {
+      url: new URL('http://127.0.0.1:' + server.address().port),
+      model: 'synthetic',
+      key: require('node:crypto').randomUUID(),
+    },
     now,
   )
 }

@@ -150,7 +150,7 @@ function planner(options, now = () => performance.now()) {
   }
   function prepare(goal, previous = []) {
     cancel()
-    if (!options) throw Error('该任务需要视觉模型，请在设置中查看配置方法')
+    if (!options) throw Error('该任务需要视觉模型，请在「API 设置」中配置模型和 API Key')
     prune()
     if (options.preheat && (!cache.size || previous.length)) options.channel?.warm()
     job = {

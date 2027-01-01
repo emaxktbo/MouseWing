@@ -87,7 +87,7 @@ async function run(input) {
     const model = provider.chat()
     let output, kind
     if (question) {
-      if (!model) throw Error('请先配置模型，详见设置。此消息未发送。')
+      if (!model) throw Error('请在「API 设置」中配置问答模型和 API Key。此消息未发送。')
       kind = 'chat'
       output = await chat(
         model,

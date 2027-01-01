@@ -56,9 +56,17 @@ module.exports = async (win, fixture) => {
   )
   await click('#provider-temporary')
   await capture('provider')
+  const noKeyNetwork = { ...fixture.network }
+  for (const selector of ['.probe', '.measure', '.fetch-models', '.primary-save']) {
+    await click(selector)
+    assert.ok(await js("!busy && $('.provider-status').textContent.includes('请填写 API Key')"))
+  }
+  assert.deepEqual(fixture.network, noKeyNetwork)
+  await js(
+    "$('#provider-key').value=crypto.randomUUID();$('#provider-model').value='Unauthorized';void 0",
+  )
   await click('.probe')
   await waitFor("!busy && $('.provider-status').textContent.includes('401')")
-  await js("$('#provider-key').value=crypto.randomUUID();void 0")
   assert.ok(await js("$('#provider-key').type==='password'"))
   await js("$('#provider-model').value=''")
   await click('.fetch-models')

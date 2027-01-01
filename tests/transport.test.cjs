@@ -28,7 +28,7 @@ async function fixture(t, handler, idleMs) {
   async function send(signal = new AbortController().signal) {
     const timing = {}
     const result = await complete(
-      { url, model: 'fixture', channel: client },
+      { url, model: 'fixture', key: require('node:crypto').randomUUID(), channel: client },
       [],
       signal,
       () => {},

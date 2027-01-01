@@ -105,10 +105,12 @@ test('stream responses and limit context to explicit questions', async (t) => {
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
-  const opts = config({
+  const env = {
     MOUSEWING_CHAT_URL: 'http://127.0.0.1:' + server.address().port,
     MOUSEWING_MODEL: 'test',
-  })
+  }
+  env.MOUSEWING_API_KEY = require('node:crypto').randomUUID()
+  const opts = config(env)
   const chunks = []
   const result = await chat(
     opts,

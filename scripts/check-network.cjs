@@ -40,7 +40,12 @@ async function benchmark(tls) {
     for (let i = 0; i < count; i++) {
       for (const mode of i % 2 ? ['warm', 'cold'] : ['cold', 'warm']) {
         const client = channel(url, { ca: tls?.cert })
-        const plan = planner({ url, model: 'synthetic', channel: client })
+        const plan = planner({
+          url,
+          model: 'synthetic',
+          key: require('node:crypto').randomUUID(),
+          channel: client,
+        })
         async function sample(kind) {
           const start = performance.now()
           const step = plan.prepare('移动到中心')

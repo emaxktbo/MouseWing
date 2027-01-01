@@ -45,7 +45,10 @@ module.exports = (BrowserWindow) => {
       return res.end(JSON.stringify({ data: [{ id: chat ? 'Text' : 'Vision' }, { id: 'Other' }] }))
     }
     const { messages, model } = JSON.parse(raw)
-    if (req.url !== (model === 'Text' ? '/qa/chat/completions' : '/v1/chat/completions')) {
+    if (
+      model === 'Unauthorized' ||
+      req.url !== (model === 'Text' ? '/qa/chat/completions' : '/v1/chat/completions')
+    ) {
       res.writeHead(401)
       return res.end()
     }

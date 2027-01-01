@@ -5,7 +5,6 @@ const { randomUUID, createHash } = require('node:crypto')
 const { channel } = require('./transport.cjs')
 const { serviceURL, requireKey } = require('./chat.cjs')
 
-const { levels } = require('./computer.cjs')
 function endpoint(raw, protocol = 'chat') {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 2048 || /[?#\\\s]/.test(raw.trim()))
     throw Error('请输入不含参数或凭据的 API 地址')
@@ -25,15 +24,13 @@ function modelId(raw) {
   return raw.trim()
 }
 function fields(value) {
-  const protocol = value.protocol ?? 'chat',
-    thinking = value.thinking ?? 'default'
-  if (!['chat', 'responses'].includes(protocol) || !levels.includes(thinking))
-    throw Error('请检查模型协议和思考等级')
+  const protocol = value.protocol ?? 'chat'
+  if (!['chat', 'responses'].includes(protocol)) throw Error('请检查模型协议')
   const url = endpoint(value.url, protocol)
   const model = modelId(value.model)
   if (/(?:sk-|ghp_|github_pat_)[\w-]{15,}/i.test([url.href, model].join(' ')))
     throw Error('请只在 Key 栏中填写密钥')
-  return { url, model, protocol, thinking, preheat: value.preheat !== false }
+  return { url, model, protocol, preheat: value.preheat !== false }
 }
 
 function vault(storage, platform = process.platform) {
@@ -90,7 +87,6 @@ function providers(file, storage, env = {}, { desktopOnly = false } = {}) {
       url: base.url.href,
       model: base.model,
       protocol: base.protocol,
-      thinking: base.thinking,
       source,
       hasKey: false,
       preheat: base.preheat,
@@ -215,7 +211,6 @@ function providers(file, storage, env = {}, { desktopOnly = false } = {}) {
         url: base.url.href,
         model: base.model,
         protocol: base.protocol,
-        thinking: base.thinking,
         context: base.context,
         preheat: base.preheat,
       }
@@ -236,7 +231,6 @@ function providers(file, storage, env = {}, { desktopOnly = false } = {}) {
                 url: p.url.href,
                 model: p.model,
                 protocol: p.protocol,
-                thinking: p.thinking,
                 hasKey: !!p.key,
                 source: p.source,
                 preheat: p.preheat,
@@ -269,6 +263,7 @@ function providers(file, storage, env = {}, { desktopOnly = false } = {}) {
       const options = draft(value, true)
       return listModels(options, signal, (id) => containsKey(id, options.key))
     },
+    legacyThinking: () => disk.vision?.thinking,
     vision: () => active.vision || null,
     chat: () => active.chat || null,
   }

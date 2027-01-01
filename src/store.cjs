@@ -1,14 +1,21 @@
 const fs = require('node:fs')
 const { randomUUID } = require('node:crypto')
 
+const { levels } = require('./computer.cjs')
 const preferences = {
   theme: ['system', 'light', 'dark'],
   shortcut: ['CommandOrControl+Shift+Space', 'Alt+Space', 'CommandOrControl+Alt+M', 'off'],
   top: [true, false],
   record: [true, false],
-  taskPermission: [0, 1, 2, 3],
 }
-const session = () => ({ id: randomUUID(), name: '', entries: [] })
+const sessionFields = { permission: [0, 1, 2, 3], thinking: levels }
+function aiOptions(permission, thinking) {
+  return {
+    permission: sessionFields.permission.includes(permission) ? permission : 1,
+    thinking: levels.includes(thinking) ? thinking : 'default',
+  }
+}
+const session = () => ({ id: randomUUID(), name: '', entries: [], ai: aiOptions() })
 function initial() {
   const first = session()
   return {
@@ -20,7 +27,6 @@ function initial() {
       shortcut: preferences.shortcut[0],
       record: true,
       top: true,
-      taskPermission: 1,
     },
   }
 }
@@ -60,6 +66,13 @@ function change(state, action, value) {
     case 'clear':
       for (const s of state.sessions) s.entries = []
       break
+    case 'session:ai': {
+      const { id, key, value: choice } = value
+      if (!Object.hasOwn(sessionFields, key) || !sessionFields[key].includes(choice))
+        throw Error('不支持的会话设置')
+      find(id).ai[key] = choice
+      break
+    }
     case 'setting':
       if (!Object.hasOwn(preferences, value.key) || !preferences[value.key].includes(value.value))
         throw Error('不支持的设置')
@@ -71,12 +84,22 @@ function change(state, action, value) {
 }
 
 class Store {
-  constructor(file) {
+  constructor(file, legacyThinking) {
     this.file = file
     this.data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : initial()
     if (this.data.version !== 1 || !this.current) throw Error('无法读取会话文件')
-    if (!preferences.taskPermission.includes(this.data.settings.taskPermission))
-      this.data.settings.taskPermission = 1
+    // Only the session active during upgrade receives legacy defaults.
+    const migrating = !this.current.ai || Object.hasOwn(this.data.settings, 'taskPermission')
+    const oldPermission = this.data.settings.taskPermission
+    delete this.data.settings.taskPermission
+    for (const s of this.data.sessions) {
+      s.ai =
+        s.id === this.data.active && !s.ai
+          ? aiOptions(oldPermission, legacyThinking)
+          : aiOptions(s.ai?.permission, s.ai?.thinking)
+    }
+    // Persist before a provider edit can drop the old reasoning preference.
+    if (migrating) this.save(() => {})
   }
   get current() {
     return this.data.sessions.find((s) => s.id === this.data.active)

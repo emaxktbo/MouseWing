@@ -314,7 +314,7 @@ function decisionPanel(d, video, selected, showPoint) {
     state.editable = true
     // Apply a default only before the first frame. A continuation must keep its own grant.
     if (!state.locked && state.step === 1) {
-      const preferred = data.settings.taskPermission
+      const preferred = current().ai.permission
       state.permission = preferred >= 2 && !d.emergency ? 1 : preferred
     }
     if (!d.enabled) state.permission = 0

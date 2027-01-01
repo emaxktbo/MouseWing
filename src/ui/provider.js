@@ -36,27 +36,26 @@ function recordTiming(timing, result) {
 
 function providerView() {
   display('provider')
-  const permissions = el('label', 'provider-permission', 'AI 操作权限')
+  const session = current()
+  const permissions = el('label', 'provider-permission', '本会话权限')
   const menu = el('select')
-  menu.setAttribute('aria-label', '默认 AI 操作权限')
+  menu.setAttribute('aria-label', '本会话 AI 操作权限')
   for (const [value, [title]] of taskLevels.entries()) menu.add(new Option(title, value))
-  menu.value = String(data.settings.taskPermission)
+  menu.value = String(current().ai.permission)
   menu.title = '修改后立即保存，自动操作仍需按任务授权'
   menu.onchange = async () => {
-    if (await saveTaskPermission(Number(menu.value))) {
+    if (await saveSessionOption(session.id, 'permission', Number(menu.value))) {
       const status = panel.querySelector('.provider-status')
       if (status && page === 'provider') {
         status.classList.remove('danger')
         status.textContent =
-          '已保存默认权限 · ' +
-          taskLevels[data.settings.taskPermission][1] +
-          ' 自动操作仍需本次授权。'
+          '已保存本会话权限 · ' + taskLevels[current().ai.permission][1] + ' 自动操作仍需本次授权。'
       }
     }
   }
   permissions.append(menu)
   heading(
-    '视觉模型',
+    '视觉模型 · ' + title(session),
     permissions,
     button('返回设置', () => settingsView()),
   )
@@ -139,16 +138,11 @@ function providerForm(form, role, message = '') {
   )
   const thinking = select(
     'thinking',
-    '思考等级',
-    [
-      ['default', '模型默认'],
-      ['auto', '自动调节'],
-      ['low', '低'],
-      ['medium', '中'],
-      ['high', '高'],
-    ],
-    saved.thinking,
+    '本会话思考等级',
+    Object.entries(thinkingTitles),
+    current().ai.thinking,
   )
+  const sessionId = data.active
   const flags = el('div', 'provider-options')
   function option(name, label, on) {
     const row = el('label')
@@ -170,7 +164,7 @@ function providerForm(form, role, message = '') {
   const status = el(
     'div',
     'provider-status',
-    message || saved.warning || mode + ' · ' + '用于识别屏幕和操作电脑',
+    message || saved.warning || mode + ' · 权限和思考等级仅对本会话生效，模型服务共用',
   )
   status.setAttribute('role', 'status')
   function invalidate() {
@@ -179,11 +173,14 @@ function providerForm(form, role, message = '') {
     status.classList.remove('danger')
     status.textContent = '配置已更改 · 可重新获取模型或手动填写 ID'
   }
-  thinking.onchange = () => {
-    status.textContent =
-      thinking.value === 'auto'
-        ? '根据任务长度、步数和重试次数自动调节思考等级'
-        : '需要模型支持所选思考等级，不支持时请选模型默认'
+  thinking.onchange = async () => {
+    if (await saveSessionOption(sessionId, 'thinking', thinking.value)) {
+      status.classList.remove('danger')
+      status.textContent =
+        '已保存本会话思考等级 · ' +
+        thinkingTitles[thinking.value] +
+        '。接口和模型在所有会话中共用。'
+    }
   }
   protocol.onchange = () => {
     status.textContent =
@@ -256,7 +253,6 @@ function providerForm(form, role, message = '') {
             temporary: temporary.checked,
             preheat: preheat.checked,
             protocol: protocol.value,
-            thinking: thinking.value,
           }
     const controls = Array.from(panel.querySelectorAll('input,button,select')).filter(
       (c) => !c.disabled,

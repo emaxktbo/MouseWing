@@ -44,7 +44,7 @@ module.exports = (BrowserWindow) => {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       return res.end(JSON.stringify({ data: [{ id: chat ? 'Text' : 'Vision' }, { id: 'Other' }] }))
     }
-    const { messages, model } = JSON.parse(raw)
+    const { messages, model, reasoning_effort } = JSON.parse(raw)
     if (
       model === 'Unauthorized' ||
       req.url !== (model === 'Text' ? '/qa/chat/completions' : '/v1/chat/completions')
@@ -65,7 +65,16 @@ module.exports = (BrowserWindow) => {
     const { goal, executed, crop } = JSON.parse(text.text)
     const bytes = Buffer.from(image.image_url.url.split(',')[1], 'base64')
     const { width, height } = require('electron').nativeImage.createFromBuffer(bytes).getSize()
-    frames.push({ width, height, goal, executed, model, crop, bytes: bytes.length })
+    frames.push({
+      width,
+      height,
+      goal,
+      executed,
+      model,
+      crop,
+      bytes: bytes.length,
+      effort: reasoning_effort,
+    })
     const decision = executed.length
       ? ['done']
       : [

@@ -178,7 +178,7 @@ test('batches, unapproved text, pending checks, invalid targets and unsupported 
   pending.output[0].pending_safety_checks = [{}]
   assert.deepEqual(nativeCall(pending, 800, 450, ''), { item: ['stop'] })
 })
-test('desktop only settings isolate disabled chat and validate effort and protocol', async (t) => {
+test('desktop only settings isolate disabled chat and keep effort out of shared profiles', async (t) => {
   const env = { MOUSEWING_CHAT_URL: 'https://example.invalid/v1', MOUSEWING_MODEL: 'legacy' }
   env.MOUSEWING_API_KEY = randomUUID()
   const service = providers('', {}, env, { desktopOnly: true })
@@ -197,9 +197,9 @@ test('desktop only settings isolate disabled chat and validate effort and protoc
   await service.save(profile)
   const saved = service.status().vision
   assert.equal(saved.url, 'https://example.invalid/v1/responses')
-  assert.equal(saved.thinking, 'medium')
+  assert.ok(!('thinking' in saved))
   assert.equal(saved.protocol, 'responses')
   assert.ok(!saved.key)
-  assert.throws(() => service.draft({ ...profile, thinking: 'other' }))
+  assert.ok(!('thinking' in service.vision()))
   assert.throws(() => service.draft({ ...profile, protocol: 'other' }))
 })

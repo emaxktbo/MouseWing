@@ -204,7 +204,16 @@ function sessionsView() {
     )
     body.append(
       el('span', '', title(s)),
-      el('small', '', (active ? '当前会话  ·  ' : '') + s.entries.length + ' 条记录'),
+      el(
+        'small',
+        '',
+        (active ? '当前会话  ·  ' : '') +
+          s.entries.length +
+          ' 条记录 · ' +
+          taskLevels[s.ai.permission][0] +
+          ' · 思考 ' +
+          thinkingTitles[s.ai.thinking],
+      ),
     )
     const edit = button(
       '重命名',
@@ -243,7 +252,9 @@ function sessionsView() {
         ),
       'delete',
     )
-    row.append(body, edit, remove)
+    const ai = button('AI 设置', () => sessionSettings(s.id), null, 'session-ai')
+    ai.title = '配置「' + title(s) + '」的权限和思考等级'
+    row.append(body, ai, edit, remove)
     list.append(row)
   }
   panel.append(list)
@@ -251,7 +262,11 @@ function sessionsView() {
 function historyForSession() {
   const s = current()
   display('session')
-  heading(title(s), button('所有会话', sessionsView))
+  heading(
+    title(s),
+    button('AI 设置', () => sessionSettings(s.id), null, 'session-ai'),
+    button('所有会话', sessionsView),
+  )
   const list = el('div', 'list')
   if (!s.entries.length) list.append(el('div', 'empty', '输入第一条指令或笔记'))
   for (const e of s.entries) {
@@ -284,39 +299,73 @@ const taskLevels = [
   ['自动导航', '允许导航点击、受限按键和指定的搜索输入。'],
 ]
 
-// A preference only. Saving it never starts capture, enables a driver or grants a task.
-async function saveTaskPermission(value) {
-  return update('setting', { key: 'taskPermission', value })
+const thinkingTitles = {
+  default: '模型默认',
+  auto: '自动调节',
+  low: '低',
+  medium: '中',
+  high: '高',
 }
-function permissionSettings() {
-  const row = el('div', 'choice permission-choice')
-  const options = el('div', 'segments')
-  options.setAttribute('role', 'group')
-  options.setAttribute('aria-label', 'AI 操作权限')
-  const note = el('small')
-  note.setAttribute('aria-live', 'polite')
-  function refresh() {
-    const current = data.settings.taskPermission
-    for (const b of options.children)
-      b.setAttribute('aria-pressed', Number(b.dataset.permission) === current)
-    note.textContent = taskLevels[current][1] + ' 仅保存默认选项，每次自动操作仍需单独授权。'
+function saveSessionOption(id, key, value) {
+  return update('session:ai', { id, key, value })
+}
+function sessionSettings(id) {
+  const s = data.sessions.find((item) => item.id === id)
+  if (!s) return sessionsView()
+  display('session-settings')
+  heading('AI 设置 · ' + title(s), button('返回会话', sessionsView))
+  sessionOptions(id)
+  panel.append(
+    el(
+      'div',
+      'muted session-hint',
+      '更改会自动保存，只对这个会话生效。自动调节会根据任务复杂度和重试情况调整思考等级。',
+    ),
+  )
+}
+function sessionOptions(id) {
+  function group(label, key, items, descriptions) {
+    const row = el('div', 'choice permission-choice')
+    const options = el('div', 'segments')
+    options.setAttribute('role', 'group')
+    options.setAttribute('aria-label', label)
+    const note = el('small')
+    note.setAttribute('aria-live', 'polite')
+    function refresh() {
+      const s = data.sessions.find((item) => item.id === id)
+      if (!s) return
+      const selected = s.ai[key]
+      for (const b of options.children)
+        b.setAttribute('aria-pressed', b.dataset[key] === String(selected))
+      if (descriptions) note.textContent = descriptions(selected)
+    }
+    for (const [value, name] of items) {
+      const b = button(name, async () => {
+        if (await saveSessionOption(id, key, value)) refresh()
+      })
+      b.dataset[key] = value
+      if (descriptions) b.title = descriptions(value)
+      options.append(b)
+    }
+    row.append(el('strong', '', label), options)
+    if (descriptions) row.append(note)
+    refresh()
+    panel.append(row)
   }
-  for (const [value, [title, detail]] of taskLevels.entries()) {
-    const b = button(title, async () => {
-      if (await saveTaskPermission(value)) refresh()
-    })
-    b.dataset.permission = value
-    b.title = detail
-    options.append(b)
-  }
-  row.append(el('strong', '', 'AI 操作权限'), options, note)
-  refresh()
-  panel.append(row)
+  group(
+    'AI 操作权限',
+    'permission',
+    taskLevels.map(([name], i) => [i, name]),
+    (v) => taskLevels[v][1] + ' 自动操作每次都需授权。',
+  )
+  group('思考等级', 'thinking', Object.entries(thinkingTitles))
 }
 function settingsView() {
   display('settings')
-  heading('设置')
-  permissionSettings()
+  heading('设置', button('会话管理', sessionsView))
+  panel.append(el('small', 'scope-name', '仅当前会话 · ' + title(current())))
+  sessionOptions(data.active)
+  panel.append(el('small', 'scope-name', '所有会话共用'))
   function choice(label, key, options, note) {
     const row = el('label', 'choice')
     const name = el('span', '', label)
@@ -337,6 +386,27 @@ function settingsView() {
     row.append(name, control)
     panel.append(row)
   }
+  const row = el('div', 'choice')
+  const name = el('span', '', '模型服务')
+  const info = data.provider
+  for (const [role, label] of [['vision', '视觉']]) {
+    const profile = info[role]
+    name.append(
+      el(
+        'small',
+        '',
+        label +
+          ' · ' +
+          (profile.warning ||
+            (profile.url ? profile.model + ' · ' + new URL(profile.url).host : '未配置')),
+      ),
+    )
+  }
+  row.append(
+    name,
+    button('API 设置', () => providerView(), null, 'soft configure'),
+  )
+  panel.append(row)
   const mod = data.mac ? '⌘' : 'Ctrl'
   const appearance = el('div', 'choice')
   const themes = el('div', 'segments')
@@ -369,27 +439,6 @@ function settingsView() {
   )
   choice('窗口置顶', 'top')
   choice('保存历史记录', 'record', null, '仅保存在本机，每个会话保留最近 200 条')
-  const row = el('div', 'choice')
-  const name = el('span', '', '模型服务')
-  const info = data.provider
-  for (const [role, label] of [['vision', '视觉']]) {
-    const profile = info[role]
-    name.append(
-      el(
-        'small',
-        '',
-        label +
-          ' · ' +
-          (profile.warning ||
-            (profile.url ? profile.model + ' · ' + new URL(profile.url).host : '未配置')),
-      ),
-    )
-  }
-  row.append(
-    name,
-    button('API 设置', () => providerView(), null, 'soft configure'),
-  )
-  panel.append(row)
   const timing = el('div', 'choice')
   timing.append(
     el('span', '', '最近操作'),

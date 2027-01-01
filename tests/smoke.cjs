@@ -37,9 +37,22 @@ module.exports = async (win, fixture) => {
   await js("$('.active input').value='项目笔记'")
   await click('[aria-label=保存]')
   await waitFor("current().name === '项目笔记'")
+  await click('.row:not(.active) .session-ai')
+  await click('[data-permission="2"]')
+  await waitFor('data.sessions[1].ai.permission===2')
+  await click('[data-thinking="high"]')
+  await waitFor("data.sessions[1].ai.thinking==='high'")
+  assert.ok(
+    await js(
+      "current().name==='项目笔记'&&current().ai.permission===1&&current().ai.thinking==='default'",
+    ),
+  )
+  await capture('session-ai')
+  await click('.head button')
   await capture('sessions')
   await click('.row:not(.active) .body')
   await waitFor("page === 'session' && current().entries[0].output === '1000'")
+  assert.ok(await js("current().ai.thinking==='high'&&current().ai.permission===2"))
   await click('[data-tab=history]')
   await capture('history')
   await js("$('#filter').value='演示'; $('#filter').oninput()")
@@ -55,18 +68,18 @@ module.exports = async (win, fixture) => {
   await capture('settings')
   await click('[data-permission="3"]')
   await waitFor(
-    "data.settings.taskPermission===3&&$('.permission-choice [aria-pressed=true]').textContent==='自动导航'",
+    "current().ai.permission===3&&$('.permission-choice [aria-pressed=true]').textContent==='自动导航'",
   )
   assert.equal(fixture.frames.length, 0)
   assert.equal(fixture.events.length, 0)
   await click('.configure')
   assert.equal(await js("$('.provider-permission select').value"), '3')
   await js("$('.provider-permission select').value='2';$('.provider-permission select').onchange()")
-  await waitFor('data.settings.taskPermission===2')
+  await waitFor('current().ai.permission===2')
   await js('settingsView()')
   assert.equal(await js("$('.permission-choice [aria-pressed=true]').textContent"), '自动浏览')
   await click('[data-permission="1"]')
-  await waitFor('data.settings.taskPermission===1')
+  await waitFor('current().ai.permission===1')
   await click('.configure')
   await js(
     "$('#provider-url').value=" +
@@ -100,6 +113,7 @@ module.exports = async (win, fixture) => {
   assert.equal(await js('data.provider.vision.hasKey'), undefined)
   assert.ok(await js("$('#provider-preheat').checked"))
   await js("$('#provider-thinking').value='auto';$('#provider-thinking').onchange()")
+  assert.equal(await js('current().ai.thinking'), 'auto')
   const beforeSave = { ...fixture.network }
   await click('.primary-save')
   await waitFor("!busy && data.provider.vision.hasKey && $('#provider-key').value===''")
@@ -114,6 +128,7 @@ module.exports = async (win, fixture) => {
   assert.ok(await js("$('.provider-status').textContent.includes('预热')"))
   assert.equal(fixture.events.length, 1)
   assert.equal(fixture.events.pop()[0], 'move')
+  assert.equal(fixture.frames.at(-1).effort, 'low')
   assert.equal(fixture.frames.pop().model, 'Vision')
   console.log(
     'Settings probe (local service + fake driver)',
@@ -144,6 +159,19 @@ module.exports = async (win, fixture) => {
   await capture('models')
   await click('.edit-model')
   assert.ok(await js("!$('#provider-model').hidden && $('#provider-model').value==='Vision'"))
+  for (const [mode, effort] of [
+    ['high', 'high'],
+    ['auto', 'low'],
+  ]) {
+    await js('sessionsView()')
+    await click('.row:not(.active) .body')
+    await waitFor("page==='session' && current().ai.thinking==='" + mode + "'")
+    await js('providerView()')
+    assert.equal(await js("$('#provider-thinking').value"), mode)
+    await click('.probe')
+    await waitFor("!busy && panel.textContent.includes('定位正确')")
+    assert.equal(fixture.frames.pop().effort, effort)
+  }
   await js('settingsView()')
   await click('[data-theme=dark]')
   await waitFor("document.documentElement.classList.contains('dark')")
@@ -161,6 +189,16 @@ module.exports = async (win, fixture) => {
   await click('.active [aria-label=删除会话]')
   await click('.danger')
   await waitFor('data.sessions.length === 1')
+  assert.ok(await js("current().ai.thinking==='high'&&current().ai.permission===2"))
+  await js('providerView()')
+  assert.ok(
+    await js(
+      "$('#provider-thinking').value==='high'&&$('.provider-permission select').value==='2'&&$('#provider-model').value==='Vision'",
+    ),
+  )
+  await click('.probe')
+  await waitFor("!busy && panel.textContent.includes('定位正确')")
+  assert.equal(fixture.frames.pop().effort, 'high')
   await js('display()')
   await waitFor('window.innerHeight === 84')
   await capture('dark')
@@ -171,7 +209,7 @@ module.exports = async (win, fixture) => {
   await fixture.ready
   assert.equal(fixture.controls.warmed, 1)
   assert.equal(fixture.controls.calls, 0)
-  await js("update('setting',{key:'taskPermission',value:3})")
+  await js("saveSessionOption(data.active,'permission',3)")
   await js("input.value='查看蓝色图标然后核对结果';submit()")
   await waitFor(
     "page==='desktop'&&live.ai&&live.status&&!document.querySelector('.head select').disabled",
@@ -186,7 +224,7 @@ module.exports = async (win, fixture) => {
   assert.equal(fixture.frames.length, 0)
   assert.equal(fixture.events.length, 0)
   await js('display()')
-  await js("update('setting',{key:'taskPermission',value:1})")
+  await js("saveSessionOption(data.active,'permission',1)")
   const networkBefore = { ...fixture.network }
   await js("input.value='/do 点击搜索框';submit()")
   await waitFor("page==='desktop' && input.value==='点击搜索框'")
@@ -507,6 +545,7 @@ module.exports = async (win, fixture) => {
   assert.equal(fixture.events.length, count)
   assert.equal(fixture.frames.length, 1)
   assert.equal(fixture.frames[0].goal, '点击搜索框')
+  assert.equal(fixture.frames[0].effort, 'high')
   assert.ok(fixture.frames[0].width > 0 && fixture.frames[0].width <= 1280)
   console.log('Synthetic frame + local mock VLM:', await js('live.status.textContent'))
   await waitFor("$('.target-zoom')?.naturalWidth===264")

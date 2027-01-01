@@ -134,18 +134,55 @@ test('stream responses and limit context to explicit questions', async (t) => {
   )
 })
 
-test('AI permission preference persists and old or invalid settings require confirmation', (t) => {
+test('AI preferences follow session IDs across renames, switches, deletion and restarts', (t) => {
   const file = temp(t)
   const store = new Store(file)
-  assert.equal(store.data.settings.taskPermission, 1)
-  for (const value of [0, 1, 2, 3]) {
-    store.change('setting', { key: 'taskPermission', value })
-    assert.equal(new Store(file).data.settings.taskPermission, value)
-  }
-  for (const value of ['3', 4, -1, null, undefined]) {
-    assert.throws(() => store.change('setting', { key: 'taskPermission', value }))
-    store.data.settings.taskPermission = value
-    fs.writeFileSync(file, JSON.stringify(store.data))
-    assert.equal(new Store(file).data.settings.taskPermission, 1)
-  }
+  const a = store.current.id
+  const defaults = { permission: 1, thinking: 'default' }
+  assert.deepEqual(store.current.ai, defaults)
+  const set = (id, key, value) => store.change('session:ai', { id, key, value })
+  set(a, 'permission', 3)
+  set(a, 'thinking', 'high')
+  store.change('new')
+  const b = store.current.id
+  assert.deepEqual(store.current.ai, defaults)
+  set(b, 'permission', 0)
+  set(b, 'thinking', 'low')
+  set(a, 'thinking', 'auto')
+  assert.equal(store.current.id, b)
+  store.change('rename', { id: a, name: 'A' })
+  store.change('clear')
+  const restored = new Store(file)
+  assert.deepEqual(restored.current.ai, { permission: 0, thinking: 'low' })
+  restored.change('switch', a)
+  assert.deepEqual(restored.current.ai, { permission: 3, thinking: 'auto' })
+  restored.change('remove', a)
+  assert.deepEqual(restored.current.ai, { permission: 0, thinking: 'low' })
+  restored.change('remove', b)
+  assert.deepEqual(restored.current.ai, defaults)
+  assert.throws(() => restored.change('session:ai', { id: a, key: 'permission', value: 1 }))
+  for (const value of ['3', 4, -1, null, undefined])
+    assert.throws(() => set(b, 'permission', value))
+  assert.throws(() => set(b, 'thinking', 'extra'))
+  assert.throws(() => set(b, 'model', 'x'))
+  assert.throws(() => store.change('setting', { key: 'taskPermission', value: 3 }))
+})
+test('legacy shared choices only seed the active session once', (t) => {
+  const file = temp(t)
+  const old = new Store(file)
+  old.change('new')
+  for (const s of old.data.sessions) delete s.ai
+  old.data.settings.taskPermission = 3
+  fs.writeFileSync(file, JSON.stringify(old.data))
+  const migrated = new Store(file, 'high')
+  assert.deepEqual(migrated.current.ai, { permission: 3, thinking: 'high' })
+  assert.deepEqual(new Store(file).current.ai, migrated.current.ai)
+  assert.deepEqual(migrated.data.sessions[1].ai, { permission: 1, thinking: 'default' })
+  assert.ok(!('taskPermission' in migrated.data.settings))
+  migrated.change('switch', migrated.data.sessions[1].id)
+  const restart = new Store(file, 'high')
+  assert.deepEqual(restart.current.ai, { permission: 1, thinking: 'default' })
+  restart.current.ai = { permission: 9, thinking: 'invalid' }
+  fs.writeFileSync(file, JSON.stringify(restart.data))
+  assert.deepEqual(new Store(file, 'high').current.ai, { permission: 1, thinking: 'default' })
 })

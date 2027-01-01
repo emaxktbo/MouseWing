@@ -719,3 +719,21 @@ input[type='checkbox'] {
     padding-inline: 6px;
   }
 }
+
+.scope-name {
+  color: var(--accent);
+  margin: 6px 7px 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.session-ai {
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 13px;
+}
+.session-hint {
+  margin: 12px 7px;
+}
+.permission-choice small {
+  white-space: normal;
+}

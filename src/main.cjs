@@ -65,6 +65,10 @@ function shortcut() {
     }
   }
 }
+function sessionVision() {
+  const vision = provider.vision()
+  return vision ? { ...vision, thinking: store.current.ai.thinking } : null
+}
 function snapshot() {
   return {
     ...store.data,
@@ -148,13 +152,13 @@ function handle(event, action, value) {
       if (action === 'provider:save' || action === 'provider:clear') {
         if (action === 'provider:save') await provider.save(value)
         else await provider.clear(value.role)
-        const applied = provider.vision()
+        const applied = sessionVision()
         desktopControl.setVision(applied)
         if (action === 'provider:save' && applied?.preheat) applied.channel.warm()
         return provider.status()
       }
       if (action === 'provider:models') return provider.models(value, controller.signal)
-      const options = provider.probe(value)
+      const options = { ...provider.probe(value), thinking: store.current.ai.thinking }
       const move =
         action === 'provider:measure' ? desktopControl.prepareMove(controller.signal) : null
       const result = await require('./vision.cjs').probe(
@@ -170,14 +174,16 @@ function handle(event, action, value) {
     })
   }
   if (action === 'run') return run(value)
+  const previous = store.data.active
   store.change(action, value)
+  if (previous !== store.data.active || (action === 'session:ai' && value.id === store.data.active))
+    desktopControl.setVision(sessionVision())
   if (action === 'setting' && value.key === 'top') win.setAlwaysOnTop(value.value)
   if (action === 'setting' && value.key === 'shortcut') shortcut()
   return snapshot()
 }
 
 async function start() {
-  store = new Store(path.join(app.getPath('userData'), 'sessions.json'))
   provider = providers(
     path.join(app.getPath('userData'), 'model-provider.json'),
     safeStorage,
@@ -185,6 +191,7 @@ async function start() {
     { desktopOnly: true },
   )
   await provider.load()
+  store = new Store(path.join(app.getPath('userData'), 'sessions.json'), provider.legacyThinking())
   const width = Math.min(692, screen.getPrimaryDisplay().workArea.width)
   win = new BrowserWindow({
     width,
@@ -208,7 +215,7 @@ async function start() {
   })
   const fixture = smoke ? require('../tests/fixture.cjs')(BrowserWindow) : null
   if (fixture) fixture.endpoint = (await fixture.vision()).url.href
-  const vision = provider.vision()
+  const vision = sessionVision()
   desktopControl = require('./desktop.cjs').desktop(win, { fixture, vision })
   win.on('hide', () => {
     pending?.abort()

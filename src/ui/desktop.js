@@ -156,9 +156,7 @@ async function desktopView(prefill = '', ai = false) {
       el(
         'span',
         '',
-        '默认权限 · ' +
-          taskLevels[data.settings.taskPermission][0] +
-          '　可在「设置 → AI 操作权限」更改',
+        '默认权限 · ' + taskLevels[current().ai.permission][0] + '　可在本会话的 AI 设置中更改',
       ),
       el('span', '', '点击上方「开始感知」预览屏幕，需要执行动作时再启用控制。'),
     )

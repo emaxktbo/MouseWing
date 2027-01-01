@@ -277,9 +277,46 @@ function historyForSession() {
   panel.append(list)
   input.focus()
 }
+const taskLevels = [
+  ['仅建议', '只显示建议，不执行鼠标或键盘操作。'],
+  ['逐步确认', '每次发送画面和执行动作前都要确认。'],
+  ['自动浏览', '自动移动和滚动，点击或按键前需要确认。'],
+  ['自动导航', '允许导航点击、受限按键和指定的搜索输入。'],
+]
+
+// A preference only. Saving it never starts capture, enables a driver or grants a task.
+async function saveTaskPermission(value) {
+  return update('setting', { key: 'taskPermission', value })
+}
+function permissionSettings() {
+  const row = el('div', 'choice permission-choice')
+  const options = el('div', 'segments')
+  options.setAttribute('role', 'group')
+  options.setAttribute('aria-label', 'AI 操作权限')
+  const note = el('small')
+  note.setAttribute('aria-live', 'polite')
+  function refresh() {
+    const current = data.settings.taskPermission
+    for (const b of options.children)
+      b.setAttribute('aria-pressed', Number(b.dataset.permission) === current)
+    note.textContent = taskLevels[current][1] + ' 仅保存默认选项，每次自动操作仍需单独授权。'
+  }
+  for (const [value, [title, detail]] of taskLevels.entries()) {
+    const b = button(title, async () => {
+      if (await saveTaskPermission(value)) refresh()
+    })
+    b.dataset.permission = value
+    b.title = detail
+    options.append(b)
+  }
+  row.append(el('strong', '', 'AI 操作权限'), options, note)
+  refresh()
+  panel.append(row)
+}
 function settingsView() {
   display('settings')
   heading('设置')
+  permissionSettings()
   function choice(label, key, options, note) {
     const row = el('label', 'choice')
     const name = el('span', '', label)
@@ -475,6 +512,7 @@ async function init() {
   }
   send.onclick = submit
   input.focus()
+  if (data.startInSettings) settingsView()
   document.body.dataset.ready = 'true'
 }
 init()

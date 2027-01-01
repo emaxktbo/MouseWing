@@ -684,3 +684,38 @@ input[type='checkbox'] {
 .task-permission[hidden] {
   display: none;
 }
+
+.permission-choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  padding-top: 2px;
+  padding-bottom: 9px;
+}
+.permission-choice small {
+  grid-column: 1/-1;
+  line-height: 1.5;
+}
+.provider-permission {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 7px;
+}
+.head .provider-permission select {
+  max-width: none;
+}
+@media (max-width: 540px) {
+  .permission-choice {
+    grid-template-columns: 1fr;
+  }
+  .permission-choice .segments {
+    flex-wrap: wrap;
+  }
+  .permission-choice .segments button {
+    flex: 1;
+    white-space: nowrap;
+    padding-inline: 6px;
+  }
+}

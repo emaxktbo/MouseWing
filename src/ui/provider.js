@@ -36,8 +36,28 @@ function recordTiming(timing, result) {
 
 function providerView() {
   display('provider')
+  const permissions = el('label', 'provider-permission', 'AI 操作权限')
+  const menu = el('select')
+  menu.setAttribute('aria-label', '默认 AI 操作权限')
+  for (const [value, [title]] of taskLevels.entries()) menu.add(new Option(title, value))
+  menu.value = String(data.settings.taskPermission)
+  menu.title = '修改后立即保存，自动操作仍需按任务授权'
+  menu.onchange = async () => {
+    if (await saveTaskPermission(Number(menu.value))) {
+      const status = panel.querySelector('.provider-status')
+      if (status && page === 'provider') {
+        status.classList.remove('danger')
+        status.textContent =
+          '已保存默认权限 · ' +
+          taskLevels[data.settings.taskPermission][1] +
+          ' 自动操作仍需本次授权。'
+      }
+    }
+  }
+  permissions.append(menu)
   heading(
     '视觉模型',
+    permissions,
     button('返回设置', () => settingsView()),
   )
   const form = el('div', 'service')

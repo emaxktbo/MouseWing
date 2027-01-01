@@ -153,7 +153,13 @@ async function desktopView(prefill = '', ai = false) {
   if (ai) {
     intro.replaceChildren(
       el('strong', '', '先检查屏幕，再授权本次任务'),
-      el('span', '', '仅建议　·　逐步确认　·　自动浏览　·　自动导航'),
+      el(
+        'span',
+        '',
+        '默认权限 · ' +
+          taskLevels[data.settings.taskPermission][0] +
+          '　可在「设置 → AI 操作权限」更改',
+      ),
       el('span', '', '点击上方「开始感知」预览屏幕，需要执行动作时再启用控制。'),
     )
     icon(intro, 'desktop', 'AI 任务')

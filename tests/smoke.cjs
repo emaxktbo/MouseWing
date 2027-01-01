@@ -47,7 +47,26 @@ module.exports = async (win, fixture) => {
   await click('.list .body')
   await waitFor("input.value === '准备 MouseWing 演示' && current().name === '项目笔记'")
   await click('[data-tab=settings]')
+  assert.ok(
+    await js(
+      "document.querySelectorAll('[data-permission]').length===4&&$('.permission-choice [aria-pressed=true]').textContent==='逐步确认'",
+    ),
+  )
   await capture('settings')
+  await click('[data-permission="3"]')
+  await waitFor(
+    "data.settings.taskPermission===3&&$('.permission-choice [aria-pressed=true]').textContent==='自动导航'",
+  )
+  assert.equal(fixture.frames.length, 0)
+  assert.equal(fixture.events.length, 0)
+  await click('.configure')
+  assert.equal(await js("$('.provider-permission select').value"), '3')
+  await js("$('.provider-permission select').value='2';$('.provider-permission select').onchange()")
+  await waitFor('data.settings.taskPermission===2')
+  await js('settingsView()')
+  assert.equal(await js("$('.permission-choice [aria-pressed=true]').textContent"), '自动浏览')
+  await click('[data-permission="1"]')
+  await waitFor('data.settings.taskPermission===1')
   await click('.configure')
   await js(
     "$('#provider-url').value=" +
@@ -152,6 +171,7 @@ module.exports = async (win, fixture) => {
   await fixture.ready
   assert.equal(fixture.controls.warmed, 1)
   assert.equal(fixture.controls.calls, 0)
+  await js("update('setting',{key:'taskPermission',value:3})")
   await js("input.value='查看蓝色图标然后核对结果';submit()")
   await waitFor(
     "page==='desktop'&&live.ai&&live.status&&!document.querySelector('.head select').disabled",
@@ -161,9 +181,12 @@ module.exports = async (win, fixture) => {
   await waitFor("live.streaming&&!$('.task-permission').hidden")
   assert.ok(await js("$('.task-permission').disabled&&$('.task-permission').value==='0'"))
   await click('.head button:not(.soft)')
-  await waitFor("live.enabled&&!$('.task-permission').hidden&&$('.task-permission').value==='1'")
+  await waitFor("live.enabled&&!$('.task-permission').hidden&&$('.task-permission').value==='3'")
+  assert.equal(await js("$('.decision .soft').textContent"), '授权并开始')
   assert.equal(fixture.frames.length, 0)
+  assert.equal(fixture.events.length, 0)
   await js('display()')
+  await js("update('setting',{key:'taskPermission',value:1})")
   const networkBefore = { ...fixture.network }
   await js("input.value='/do 点击搜索框';submit()")
   await waitFor("page==='desktop' && input.value==='点击搜索框'")

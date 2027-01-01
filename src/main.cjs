@@ -115,7 +115,8 @@ function handle(event, action, value) {
   }
   if (typeof action === 'string' && action.startsWith('desktop:'))
     return desktopControl.handle(action, value)
-  if (action === 'state') return snapshot()
+  if (action === 'state')
+    return { ...snapshot(), startInSettings: process.argv.includes('--settings') }
   if (action === 'stop') return pending?.abort()
   if (action === 'hide') return tray || registered ? win.hide() : win.minimize()
   if (action === 'quit') return app.quit()

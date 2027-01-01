@@ -6,6 +6,7 @@ const preferences = {
   shortcut: ['CommandOrControl+Shift+Space', 'Alt+Space', 'CommandOrControl+Alt+M', 'off'],
   top: [true, false],
   record: [true, false],
+  taskPermission: [0, 1, 2, 3],
 }
 const session = () => ({ id: randomUUID(), name: '', entries: [] })
 function initial() {
@@ -14,7 +15,13 @@ function initial() {
     version: 1,
     active: first.id,
     sessions: [first],
-    settings: { theme: 'light', shortcut: preferences.shortcut[0], record: true, top: true },
+    settings: {
+      theme: 'light',
+      shortcut: preferences.shortcut[0],
+      record: true,
+      top: true,
+      taskPermission: 1,
+    },
   }
 }
 
@@ -68,6 +75,8 @@ class Store {
     this.file = file
     this.data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : initial()
     if (this.data.version !== 1 || !this.current) throw Error('无法读取会话文件')
+    if (!preferences.taskPermission.includes(this.data.settings.taskPermission))
+      this.data.settings.taskPermission = 1
   }
   get current() {
     return this.data.sessions.find((s) => s.id === this.data.active)

@@ -133,3 +133,19 @@ test('stream responses and limit context to explicit questions', async (t) => {
     { name: 'AbortError' },
   )
 })
+
+test('AI permission preference persists and old or invalid settings require confirmation', (t) => {
+  const file = temp(t)
+  const store = new Store(file)
+  assert.equal(store.data.settings.taskPermission, 1)
+  for (const value of [0, 1, 2, 3]) {
+    store.change('setting', { key: 'taskPermission', value })
+    assert.equal(new Store(file).data.settings.taskPermission, value)
+  }
+  for (const value of ['3', 4, -1, null, undefined]) {
+    assert.throws(() => store.change('setting', { key: 'taskPermission', value }))
+    store.data.settings.taskPermission = value
+    fs.writeFileSync(file, JSON.stringify(store.data))
+    assert.equal(new Store(file).data.settings.taskPermission, 1)
+  }
+})

@@ -148,8 +148,7 @@ function decisionPanel(d, video, selected, showPoint) {
   const dismiss = button('取消', () => cancel())
   const permission = el('select', 'task-permission')
   permission.setAttribute('aria-label', '本次任务权限')
-  for (const [i, name] of ['仅建议', '逐步确认', '自动浏览', '自动导航'].entries())
-    permission.add(new Option(name, i))
+  for (const [i, [name]] of taskLevels.entries()) permission.add(new Option(name, i))
   row.append(label, permission, accept, dismiss)
   row.hidden = true
   const output = el('textarea', 'ocr-text')
@@ -313,6 +312,11 @@ function decisionPanel(d, video, selected, showPoint) {
     }
     d.scope.setGoal(state.goal)
     state.editable = true
+    // Apply a default only before the first frame. A continuation must keep its own grant.
+    if (!state.locked && state.step === 1) {
+      const preferred = data.settings.taskPermission
+      state.permission = preferred >= 2 && !d.emergency ? 1 : preferred
+    }
     if (!d.enabled) state.permission = 0
     label.textContent = '第 ' + state.step + ' 步 · ' + state.host
     label.title = state.host
